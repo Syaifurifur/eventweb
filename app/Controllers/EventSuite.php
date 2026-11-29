@@ -5277,6 +5277,511 @@ class EventSuite extends BaseController
         return $this->oneCampus('two-hangout');
     }
 
+    private function isSuperAdminForKpiPresentation(): bool
+    {
+        $normRole = strtolower($this->normalizedRoleName((string) session('user.role')));
+
+        return in_array($normRole, ['admin sistem', 'super admin', 'superadmin'], true);
+    }
+
+    public function kpiPresentation()
+    {
+        if (! $this->isSuperAdminForKpiPresentation()) {
+            return redirect()->to(site_url('dashboard'))->with('error', 'Fitur Presentasi KPI Markom hanya dapat diakses oleh Super Admin.');
+        }
+
+        $selectedInstitution = strtolower(trim((string) ($this->request->getGet('institution') ?? 'ubsi')));
+        if (! in_array($selectedInstitution, ['ubsi', 'unm', 'cu', 'all'], true)) {
+            $selectedInstitution = 'ubsi';
+        }
+
+        $endMonth = trim((string) ($this->request->getGet('end_month') ?? date('Y-m')));
+        if (preg_match('/^\d{4}-\d{2}$/', $endMonth) !== 1) {
+            $endMonth = date('Y-m');
+        }
+
+        $endDate = \DateTimeImmutable::createFromFormat('Y-m-d', $endMonth . '-01') ?: new \DateTimeImmutable(date('Y-m-01'));
+        $months = [];
+        $monthKeys = [];
+        for ($offset = 2; $offset >= 0; $offset--) {
+            $mDate = $endDate->modify('-' . $offset . ' months');
+            $ym = $mDate->format('Y-m');
+            $monthKeys[] = $ym;
+            $months[] = [
+                'ym' => $ym,
+                'short' => $this->kpiPresentationIndonesianMonthLabel($mDate, false),
+                'label' => $this->kpiPresentationIndonesianMonthLabel($mDate, true),
+            ];
+        }
+        $periodRangeLabel = $months[0]['short'] . ' – ' . $months[2]['label'];
+
+        $brandingAll = $this->kpiPresentationBranding();
+        $activeBrandKey = $selectedInstitution === 'all' ? 'ubsi' : $selectedInstitution;
+        $activeBrand = $brandingAll[$activeBrandKey] ?? $brandingAll['ubsi'];
+        if ($selectedInstitution === 'all') {
+            $activeBrand['name'] = 'BSI Grup (UBSI, UNM & Cyber University)';
+            $activeBrand['short_name'] = 'BSI Grup';
+            $activeBrand['subtitle'] = 'BSI GRUP · DMER (MARKOM)';
+        }
+
+        $allCampuses = (new CampusModel())->orderBy('name', 'ASC')->findAll();
+        $campusScope = $this->currentOneCampusScope();
+
+        $institutionCounts = ['ubsi' => 0, 'unm' => 0, 'cu' => 0, 'all' => 0];
+        $campuses = [];
+        foreach ($allCampuses as $campus) {
+            $cid = (int) ($campus['id'] ?? 0);
+            if ($cid <= 0) {
+                continue;
+            }
+            if ($campusScope !== null && $campusScope > 0 && $cid !== $campusScope) {
+                continue;
+            }
+
+            $instKey = $this->institutionKeyForCampus($campus);
+            $institutionCounts[$instKey]++;
+            $institutionCounts['all']++;
+
+            if ($selectedInstitution !== 'all' && $instKey !== $selectedInstitution) {
+                continue;
+            }
+
+            $campuses[$cid] = [
+                'id' => $cid,
+                'name' => (string) ($campus['name'] ?? 'Tanpa Kampus'),
+                'institution' => $instKey,
+                'octe' => [0, 0, 0],
+                'octh' => [0, 0, 0],
+                'ocss' => [0, 0, 0],
+                'ocss_total' => 0,
+                'bjs_active' => 0,
+                'bjs_revision' => 0,
+                'bjs_pending' => 0,
+                'ocfo' => [0, 0, 0],
+                'ocfs' => [0, 0, 0],
+                'items' => [
+                    'octe' => [],
+                    'octh' => [],
+                    'ocss' => [],
+                    'ocfo' => [],
+                    'ocfs' => [],
+                ],
+            ];
+        }
+
+        $monthIndexMap = array_flip($monthKeys);
+        $twoEvents = $this->oneCampusFilteredEventRows('two-event', null, '');
+        $twoHangouts = $this->oneCampusFilteredEventRows('two-hangout', null, '');
+
+        foreach (['octe' => $twoEvents, 'octh' => $twoHangouts] as $stratKey => $eventList) {
+            foreach ($eventList as $ev) {
+                $cid = (int) ($ev['campus_id'] ?? 0);
+                if (! isset($campuses[$cid])) {
+                    continue;
+                }
+                $evMonth = substr((string) ($ev['date'] ?? ''), 0, 7);
+                if (! isset($monthIndexMap[$evMonth])) {
+                    continue;
+                }
+                $mIdx = (int) $monthIndexMap[$evMonth];
+                $campuses[$cid][$stratKey][$mIdx]++;
+                $campuses[$cid]['items'][$stratKey][] = [
+                    'title' => (string) ($ev['title'] ?? '-'),
+                    'date' => (string) ($ev['date'] ?? '-'),
+                    'doc_info' => ((int) ($ev['docs_count'] ?? 0)) . '/4 ' . ((int) ($ev['docs_count'] ?? 0) === 4 ? 'Lengkap' : 'Dokumen'),
+                    'status' => ucfirst((string) ($ev['effective_status'] ?? $ev['status'] ?? 'disetujui')),
+                ];
+            }
+        }
+
+        $activePmbPeriod = \App\Models\SystemSettingModel::getSetting('one_campus_default_pmb_period', 'Agustus 2026 - September 2027');
+        $allSchoolReports = (new OneCampusSchoolReportModel())->withCampus()->orderBy('created_at', 'DESC')->findAll();
+        foreach ($allSchoolReports as $sch) {
+            $cid = (int) ($sch['campus_id'] ?? 0);
+            if (! isset($campuses[$cid])) {
+                continue;
+            }
+            $rowPeriod = trim((string) ($sch['pmb_period'] ?? '')) ?: $activePmbPeriod;
+            if ($rowPeriod !== $activePmbPeriod) {
+                continue;
+            }
+
+            $campuses[$cid]['ocss_total']++;
+            $bjsStatus = (string) ($sch['bjs_status'] ?? 'Belum Aktif');
+            if ($bjsStatus === 'Aktif') {
+                $campuses[$cid]['bjs_active']++;
+            } elseif ($bjsStatus === 'Perlu Revisi') {
+                $campuses[$cid]['bjs_revision']++;
+            } else {
+                $campuses[$cid]['bjs_pending']++;
+            }
+
+            $createdYm = substr((string) ($sch['created_at'] ?? ''), 0, 7);
+            if (isset($monthIndexMap[$createdYm])) {
+                $campuses[$cid]['ocss'][(int) $monthIndexMap[$createdYm]]++;
+            }
+
+            $hasMou = trim((string) ($sch['mou_file'] ?? '')) !== '' || trim((string) ($sch['mou_drive_link'] ?? '')) !== '';
+            $campuses[$cid]['items']['ocss'][] = [
+                'title' => (string) ($sch['school_name'] ?? '-'),
+                'date' => trim((string) ($sch['created_at'] ?? '')) !== '' ? substr((string) $sch['created_at'], 0, 10) : '-',
+                'doc_info' => ($hasMou ? 'MoU Ada' : 'Belum MoU') . ' · PMB ' . ((int) ($sch['pmb_count'] ?? 0)),
+                'status' => $bjsStatus,
+            ];
+        }
+
+        $allOjtReports = (new OneCampusOjtReportModel())->withCampus()->orderBy('created_at', 'DESC')->findAll();
+        foreach ($allOjtReports as $ojt) {
+            $cid = (int) ($ojt['campus_id'] ?? 0);
+            if (! isset($campuses[$cid])) {
+                continue;
+            }
+            $matchedAnyMonth = false;
+            foreach ($monthKeys as $mIdx => $ym) {
+                if ($this->isOjtReportActiveInMonth($ojt, $ym)) {
+                    $campuses[$cid]['ocfo'][$mIdx]++;
+                    $matchedAnyMonth = true;
+                }
+            }
+            if ($matchedAnyMonth) {
+                $campuses[$cid]['items']['ocfo'][] = [
+                    'title' => (string) ($ojt['participant_name'] ?? ($ojt['company_name'] ?? '-')),
+                    'date' => (string) ($ojt['ojt_period'] ?? ($ojt['ojt_start_month'] ?? '-')),
+                    'doc_info' => (string) ($ojt['company_name'] ?? ($ojt['school_origin'] ?? '-')),
+                    'status' => ucfirst((string) ($ojt['status'] ?? 'Aktif')),
+                ];
+            }
+        }
+
+        $allBannerReports = (new OneCampusBannerReportModel())->withCampus()->orderBy('installed_at', 'DESC')->findAll();
+        foreach ($allBannerReports as $ban) {
+            $cid = (int) ($ban['campus_id'] ?? 0);
+            if (! isset($campuses[$cid])) {
+                continue;
+            }
+            $banYm = substr((string) ($ban['installed_at'] ?? ''), 0, 7);
+            if (! isset($monthIndexMap[$banYm])) {
+                continue;
+            }
+            $campuses[$cid]['ocfs'][(int) $monthIndexMap[$banYm]]++;
+            $campuses[$cid]['items']['ocfs'][] = [
+                'title' => (string) ($ban['location_name'] ?? ($ban['banner_title'] ?? 'Lokasi Spanduk')),
+                'date' => trim((string) ($ban['installed_at'] ?? '')) !== '' ? substr((string) $ban['installed_at'], 0, 10) : '-',
+                'doc_info' => (string) ($ban['banner_size'] ?? ($ban['pmb_period'] ?? '-')),
+                'status' => ucfirst((string) ($ban['status'] ?? 'Terpasang')),
+            ];
+        }
+
+        $campusList = array_values($campuses);
+        $monthlyTotals = [
+            'octe' => [0, 0, 0],
+            'octh' => [0, 0, 0],
+            'ocss' => [0, 0, 0],
+            'ocfo' => [0, 0, 0],
+            'ocfs' => [0, 0, 0],
+        ];
+        $totals = [
+            'octe' => 0,
+            'octh' => 0,
+            'ocss' => 0,
+            'ocfo' => 0,
+            'ocfs' => 0,
+            'bjs_active' => 0,
+            'bjs_revision' => 0,
+            'bjs_pending' => 0,
+        ];
+
+        foreach ($campusList as $cRow) {
+            foreach (['octe', 'octh', 'ocss', 'ocfo', 'ocfs'] as $k) {
+                for ($i = 0; $i < 3; $i++) {
+                    $monthlyTotals[$k][$i] += (int) $cRow[$k][$i];
+                }
+            }
+            $totals['octe'] += array_sum($cRow['octe']);
+            $totals['octh'] += array_sum($cRow['octh']);
+            $totals['ocss'] += (int) $cRow['ocss_total'];
+            $totals['ocfo'] += array_sum($cRow['ocfo']);
+            $totals['ocfs'] += array_sum($cRow['ocfs']);
+            $totals['bjs_active'] += (int) $cRow['bjs_active'];
+            $totals['bjs_revision'] += (int) $cRow['bjs_revision'];
+            $totals['bjs_pending'] += (int) $cRow['bjs_pending'];
+        }
+
+        $ocssCumulative = [];
+        $runningOcss = 0;
+        for ($i = 0; $i < 3; $i++) {
+            $runningOcss += $monthlyTotals['ocss'][$i];
+            $ocssCumulative[] = $runningOcss;
+        }
+
+        $presentationData = [
+            'institution' => $selectedInstitution,
+            'institutionName' => $activeBrand['name'],
+            'institutionShort' => $activeBrand['short_name'],
+            'subtitle' => $activeBrand['subtitle'],
+            'activePmbPeriod' => $activePmbPeriod,
+            'periodLabel' => $periodRangeLabel,
+            'endMonth' => $endDate->format('Y-m'),
+            'months' => $months,
+            'targets' => [
+                'octe' => 2,
+                'octh' => 2,
+                'ocss' => 60,
+                'ocfo' => 5,
+                'ocfs' => 5,
+            ],
+            'totals' => $totals,
+            'monthlyTotals' => $monthlyTotals,
+            'ocssMonthlyInputs' => [
+                'monthly' => $monthlyTotals['ocss'],
+                'cumulative' => $ocssCumulative,
+            ],
+            'campuses' => $campusList,
+        ];
+
+        return $this->render('pages/kpi_presentation', [
+            'title' => 'Presentasi KPI Markom (16:9)',
+            'active' => 'one-campus-presentation',
+            'selectedInstitution' => $selectedInstitution,
+            'endMonth' => $endDate->format('Y-m'),
+            'institutionCounts' => $institutionCounts,
+            'brandingAll' => $brandingAll,
+            'activeBrand' => $activeBrand,
+            'presentationData' => $presentationData,
+        ]);
+    }
+
+    public function saveKpiPresentationBranding()
+    {
+        if (! $this->isSuperAdminForKpiPresentation()) {
+            return redirect()->to(site_url('dashboard'))->with('error', 'Fitur Presentasi KPI Markom hanya dapat diakses oleh Super Admin.');
+        }
+
+        $institution = strtolower(trim((string) ($this->request->getPost('institution') ?? 'ubsi')));
+        if (! in_array($institution, ['ubsi', 'unm', 'cu'], true)) {
+            return redirect()->back()->with('error', 'Kampus/institusi presentasi tidak valid.');
+        }
+
+        $endMonth = trim((string) ($this->request->getPost('end_month') ?? date('Y-m')));
+        if (preg_match('/^\d{4}-\d{2}$/', $endMonth) !== 1) {
+            $endMonth = date('Y-m');
+        }
+
+        $raw = \App\Models\SystemSettingModel::getSetting('kpi_presentation_branding_json', '{}');
+        $stored = json_decode((string) $raw, true);
+        if (! is_array($stored)) {
+            $stored = [];
+        }
+        $defaults = $this->kpiPresentationDefaults();
+        $current = array_merge($defaults[$institution], is_array($stored[$institution] ?? null) ? $stored[$institution] : []);
+
+        $template = trim((string) ($this->request->getPost('template') ?? $current['template']));
+        if (! in_array($template, ['executive-navy', 'modern-light', 'midnight-pro'], true)) {
+            $template = $defaults[$institution]['template'];
+        }
+
+        $sanitizeHex = static function (?string $hex, string $fallback): string {
+            $val = strtoupper(trim((string) $hex));
+            return preg_match('/^#[0-9A-F]{6}$/', $val) === 1 ? $val : $fallback;
+        };
+
+        $primaryColor = $sanitizeHex($this->request->getPost('primary_color'), $current['primary_color']);
+        $accentColor = $sanitizeHex($this->request->getPost('accent_color'), $current['accent_color']);
+        $darkBg = $sanitizeHex($this->request->getPost('dark_bg'), $current['dark_bg']);
+        $colorMode = in_array((string) $this->request->getPost('color_mode'), ['logo', 'custom'], true)
+            ? (string) $this->request->getPost('color_mode')
+            : ($current['color_mode'] ?? 'custom');
+
+        $logoDir = WRITEPATH . 'uploads' . DIRECTORY_SEPARATOR . 'kpi_logos';
+        if (! is_dir($logoDir)) {
+            @mkdir($logoDir, 0775, true);
+        }
+
+        $logoFileName = (string) ($current['logo_file'] ?? '');
+        if ((string) $this->request->getPost('remove_logo') === '1') {
+            if ($logoFileName !== '' && is_file($logoDir . DIRECTORY_SEPARATOR . basename($logoFileName))) {
+                @unlink($logoDir . DIRECTORY_SEPARATOR . basename($logoFileName));
+            }
+            $logoFileName = '';
+        }
+
+        $uploadedLogo = $this->request->getFile('logo_file');
+        if ($uploadedLogo && $uploadedLogo->isValid() && ! $uploadedLogo->hasMoved()) {
+            $ext = strtolower($uploadedLogo->getClientExtension() ?: pathinfo($uploadedLogo->getClientName(), PATHINFO_EXTENSION));
+            if (! in_array($ext, ['png', 'jpg', 'jpeg', 'webp', 'svg'], true)) {
+                return redirect()->to(site_url('one-campus/presentation?institution=' . $institution . '&end_month=' . urlencode($endMonth)))
+                    ->with('error', 'Format logo harus PNG, JPG, WEBP, atau SVG.');
+            }
+            if ((int) $uploadedLogo->getSize() > 5 * 1024 * 1024) {
+                return redirect()->to(site_url('one-campus/presentation?institution=' . $institution . '&end_month=' . urlencode($endMonth)))
+                    ->with('error', 'Ukuran logo maksimal 5 MB.');
+            }
+
+            if ($logoFileName !== '' && is_file($logoDir . DIRECTORY_SEPARATOR . basename($logoFileName))) {
+                @unlink($logoDir . DIRECTORY_SEPARATOR . basename($logoFileName));
+            }
+
+            $newFileName = 'logo-' . $institution . '-' . date('YmdHis') . '.' . $ext;
+            $uploadedLogo->move($logoDir, $newFileName, true);
+            $logoFileName = $newFileName;
+        }
+
+        $stored[$institution] = [
+            'template' => $template,
+            'primary_color' => $primaryColor,
+            'accent_color' => $accentColor,
+            'dark_bg' => $darkBg,
+            'color_mode' => $colorMode,
+            'logo_file' => $logoFileName,
+        ];
+
+        \App\Models\SystemSettingModel::setSetting(
+            'kpi_presentation_branding_json',
+            json_encode($stored, JSON_UNESCAPED_UNICODE),
+            'Konfigurasi logo, tema warna, dan template presentasi KPI Markom untuk 3 kampus (UBSI, UNM, Cyber University)'
+        );
+
+        return redirect()->to(site_url('one-campus/presentation?institution=' . $institution . '&end_month=' . urlencode($endMonth)))
+            ->with('success', 'Pengaturan logo, warna, dan template presentasi untuk ' . $defaults[$institution]['short_name'] . ' berhasil disimpan.');
+    }
+
+    public function kpiPresentationLogo(string $institution)
+    {
+        if (! $this->isSuperAdminForKpiPresentation()) {
+            return $this->response->setStatusCode(403);
+        }
+
+        $key = strtolower(trim($institution));
+        if (! in_array($key, ['ubsi', 'unm', 'cu'], true)) {
+            return $this->response->setStatusCode(404);
+        }
+
+        $branding = $this->kpiPresentationBranding();
+        $fileName = basename((string) ($branding[$key]['logo_file'] ?? ''));
+        if ($fileName === '') {
+            return $this->response->setStatusCode(404);
+        }
+
+        $absPath = WRITEPATH . 'uploads' . DIRECTORY_SEPARATOR . 'kpi_logos' . DIRECTORY_SEPARATOR . $fileName;
+        if (! is_file($absPath)) {
+            return $this->response->setStatusCode(404);
+        }
+
+        $ext = strtolower(pathinfo($absPath, PATHINFO_EXTENSION));
+        $mime = match ($ext) {
+            'jpg', 'jpeg' => 'image/jpeg',
+            'webp' => 'image/webp',
+            'svg' => 'image/svg+xml',
+            default => 'image/png',
+        };
+
+        return $this->response
+            ->setHeader('Content-Type', $mime)
+            ->setHeader('Cache-Control', 'public, max-age=86400')
+            ->setBody((string) file_get_contents($absPath));
+    }
+
+    private function kpiPresentationDefaults(): array
+    {
+        return [
+            'ubsi' => [
+                'name' => 'Universitas Bina Sarana Informatika (UBSI)',
+                'short_name' => 'UBSI',
+                'subtitle' => 'UBSI · DMER (MARKOM)',
+                'template' => 'executive-navy',
+                'primary_color' => '#1D4ED8',
+                'accent_color' => '#F59E0B',
+                'dark_bg' => '#0B1120',
+                'color_mode' => 'custom',
+                'logo_file' => '',
+                'logo_url' => '',
+            ],
+            'unm' => [
+                'name' => 'Universitas Nusa Mandiri (UNM)',
+                'short_name' => 'Nusa Mandiri',
+                'subtitle' => 'UNIVERSITAS NUSA MANDIRI · DMER (MARKOM)',
+                'template' => 'modern-light',
+                'primary_color' => '#0F766E',
+                'accent_color' => '#F59E0B',
+                'dark_bg' => '#062825',
+                'color_mode' => 'custom',
+                'logo_file' => '',
+                'logo_url' => '',
+            ],
+            'cu' => [
+                'name' => 'Cyber University',
+                'short_name' => 'Cyber University',
+                'subtitle' => 'CYBER UNIVERSITY · DMER (MARKOM)',
+                'template' => 'midnight-pro',
+                'primary_color' => '#B91C1C',
+                'accent_color' => '#FBBF24',
+                'dark_bg' => '#1A0B0E',
+                'color_mode' => 'custom',
+                'logo_file' => '',
+                'logo_url' => '',
+            ],
+        ];
+    }
+
+    private function kpiPresentationBranding(): array
+    {
+        $defaults = $this->kpiPresentationDefaults();
+        $raw = \App\Models\SystemSettingModel::getSetting('kpi_presentation_branding_json', '{}');
+        $stored = json_decode((string) $raw, true);
+        if (! is_array($stored)) {
+            $stored = [];
+        }
+
+        $logoDir = WRITEPATH . 'uploads' . DIRECTORY_SEPARATOR . 'kpi_logos';
+        foreach ($defaults as $key => &$cfg) {
+            if (is_array($stored[$key] ?? null)) {
+                $cfg = array_merge($cfg, $stored[$key]);
+            }
+            $fileName = basename((string) ($cfg['logo_file'] ?? ''));
+            $absPath = $fileName !== '' ? ($logoDir . DIRECTORY_SEPARATOR . $fileName) : '';
+            if ($absPath !== '' && is_file($absPath)) {
+                $cfg['logo_url'] = site_url('one-campus/presentation/logo/' . $key) . '?v=' . ((int) @filemtime($absPath));
+            } else {
+                $cfg['logo_file'] = '';
+                $cfg['logo_url'] = '';
+            }
+        }
+        unset($cfg);
+
+        return $defaults;
+    }
+
+    private function institutionKeyForCampus(array $campus): string
+    {
+        $text = strtoupper(trim(implode(' ', [
+            (string) ($campus['name'] ?? ''),
+            (string) ($campus['kode_ubsi'] ?? ''),
+            (string) ($campus['campus_code'] ?? ''),
+        ])));
+
+        if (str_contains($text, 'NUSA MANDIRI') || preg_match('/\bUNM\b/', $text) === 1) {
+            return 'unm';
+        }
+        if (str_contains($text, 'CYBER') || preg_match('/\bCU\b/', $text) === 1) {
+            return 'cu';
+        }
+
+        return 'ubsi';
+    }
+
+    private function kpiPresentationIndonesianMonthLabel(\DateTimeInterface $date, bool $withYear): string
+    {
+        $names = [
+            1 => 'Jan', 2 => 'Feb', 3 => 'Mar', 4 => 'Apr',
+            5 => 'Mei', 6 => 'Jun', 7 => 'Jul', 8 => 'Agu',
+            9 => 'Sep', 10 => 'Okt', 11 => 'Nov', 12 => 'Des',
+        ];
+        $m = (int) $date->format('n');
+        $label = $names[$m] ?? $date->format('M');
+
+        return $withYear ? ($label . ' ' . $date->format('Y')) : $label;
+    }
+
     public function exportOneCampusTwoEvent()
     {
         return $this->exportOneCampusEventProgram('two-event', 'One Campus Two Event', 'one-campus-two-event');

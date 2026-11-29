@@ -26,6 +26,7 @@ $navGroups = [
             ['key' => 'one-campus-school', 'label' => 'One Campus Sixty School', 'url' => site_url('one-campus/schools'), 'icon' => 'solar:square-academic-cap-outline'],
             ['key' => 'one-campus-ojt', 'label' => 'One Campus Five OJT', 'url' => site_url('one-campus/ojt'), 'icon' => 'solar:briefcase-outline'],
             ['key' => 'one-campus-banner', 'label' => 'One Campus Five Spanduk', 'url' => site_url('one-campus/banners'), 'icon' => 'solar:flag-outline'],
+            ['key' => 'one-campus-presentation', 'label' => 'Presentasi KPI Markom', 'url' => site_url('one-campus/presentation'), 'icon' => 'solar:presentation-graph-outline'],
         ],
     ],
     [
@@ -55,10 +56,16 @@ $navGroups = [
     ],
 ];
 $userPermissions = $currentUser['permissions'] ?? [];
+$normalizedUserRole = strtolower(trim((string) ($currentUser['role'] ?? '')));
 $isAdminSystem = ($currentUser['role'] ?? '') === 'Admin Sistem';
+$isSuperAdminRole = in_array($normalizedUserRole, ['admin sistem', 'super admin', 'superadmin'], true);
 $canViewSpecialAnalytics = in_array(($currentUser['role'] ?? ''), ['Admin Sistem', 'DMER'], true);
 
-$canAccessItem = static function (string $key) use ($isAdminSystem, $userPermissions, $canViewSpecialAnalytics): bool {
+$canAccessItem = static function (string $key) use ($isAdminSystem, $isSuperAdminRole, $userPermissions, $canViewSpecialAnalytics): bool {
+    if ($key === 'one-campus-presentation') {
+        return $isSuperAdminRole;
+    }
+
     return $isAdminSystem
         || in_array($key, $userPermissions, true)
         || (str_starts_with($key, 'one-campus-') && in_array('one-campus', $userPermissions, true))

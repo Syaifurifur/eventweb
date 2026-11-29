@@ -152,6 +152,9 @@ Route::middleware('legacy.auth')->group(function (): void {
     Route::post('reports/{code}', [EventSuite::class, 'updateReport'])->middleware('access:reports');
 
     Route::get('one-campus', [EventSuite::class, 'oneCampus'])->middleware('access:one-campus');
+    Route::get('one-campus/presentation', [EventSuite::class, 'kpiPresentation'])->middleware('role:Admin Sistem,Super Admin,Superadmin');
+    Route::post('one-campus/presentation/branding', [EventSuite::class, 'saveKpiPresentationBranding'])->middleware('role:Admin Sistem,Super Admin,Superadmin');
+    Route::get('one-campus/presentation/logo/{institution}', [EventSuite::class, 'kpiPresentationLogo'])->middleware('role:Admin Sistem,Super Admin,Superadmin');
     Route::get('one-campus/two-event', [EventSuite::class, 'oneCampusTwoEvent'])->middleware('access:one-campus');
     Route::get('one-campus/two-hangout', [EventSuite::class, 'oneCampusTwoHangout'])->middleware('access:one-campus');
     Route::get('one-campus/two-event/export', [EventSuite::class, 'exportOneCampusTwoEvent'])->middleware('access:one-campus');
