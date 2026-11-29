@@ -25,8 +25,11 @@ Route::get('crm/login', [CrmController::class, 'login']);
 Route::post('crm/login', [CrmController::class, 'attempt']);
 Route::post('crm/register', [CrmController::class, 'storeRegistration'])->middleware('role:Kepala Kampus');
 Route::get('crm/dummy-excel', [CrmController::class, 'downloadDummyExcel']);
+Route::match(['get', 'post'], 'crm/whatsapp/webhook', [CrmController::class, 'whatsappWebhook']);
 Route::prefix('crm')->middleware('crm.auth')->group(function (): void {
     Route::get('/', [CrmController::class, 'index']);
+    Route::post('whatsapp/settings', [CrmController::class, 'saveWhatsappGatewaySettings']);
+    Route::post('whatsapp/test', [CrmController::class, 'testWhatsappGatewayConnection']);
     Route::get('monitoring', [CrmController::class, 'agentMonitoring']);
     Route::get('export-excel', [CrmController::class, 'exportExcel']);
     Route::post('pmb-clusters', [CrmController::class, 'storeCrmPmbCluster']);

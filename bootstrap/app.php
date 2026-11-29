@@ -18,6 +18,7 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->validateCsrfTokens(except: [
             'q/*',
             'kuesioner/*',
+            'crm/whatsapp/webhook',
         ]);
 
         $middleware->alias([

@@ -1409,6 +1409,64 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                             <?php endforeach; ?>
                         </div>
                     </section>
+
+                    <?php $waGateway = $waGateway ?? ['enabled' => false, 'provider' => 'waha', 'base_url' => '', 'api_key' => '', 'session_name' => 'default', 'webhook_url' => site_url('crm/whatsapp/webhook')]; ?>
+                    <section class="crm-side-card" style="margin-top: 14px;">
+                        <details>
+                            <summary style="cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; list-style: none;">
+                                <div>
+                                    <strong style="font-size: 13.5px;">⚙️ WA Gateway 2-Arah</strong>
+                                    <small style="display: block; font-size: 11px; color: #64748b;">WAHA / Evolution API / Fonnte</small>
+                                </div>
+                                <span style="font-size: 11px; font-weight: 800; padding: 2px 8px; border-radius: 999px; <?= ! empty($waGateway['enabled']) ? 'background:#dcfce7;color:#15803d;' : 'background:#f1f5f9;color:#475569;' ?>">
+                                    <?= ! empty($waGateway['enabled']) ? '🟢 Aktif' : '⚪ Nonaktif' ?>
+                                </span>
+                            </summary>
+
+                            <form action="<?= site_url('crm/whatsapp/settings') ?>" method="post" style="margin-top: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 12px;">
+                                <?= csrf_field() ?>
+                                <label style="display: inline-flex; align-items: center; gap: 6px; font-weight: 700; cursor: pointer;">
+                                    <input type="checkbox" name="enabled" value="1" <?= ! empty($waGateway['enabled']) ? 'checked' : '' ?>>
+                                    <span>Aktifkan Sinkronisasi Chat 2-Arah</span>
+                                </label>
+                                <label>
+                                    <span style="display: block; font-weight: 600; margin-bottom: 2px;">Provider Gateway</span>
+                                    <select name="provider" class="control" style="padding: 6px 8px; font-size: 12px;">
+                                        <option value="waha" <?= ($waGateway['provider'] ?? 'waha') === 'waha' ? 'selected' : '' ?>>WAHA (Self-Hosted Dokploy - Gratis)</option>
+                                        <option value="evolution" <?= ($waGateway['provider'] ?? '') === 'evolution' ? 'selected' : '' ?>>Evolution API (Self-Hosted Dokploy)</option>
+                                        <option value="fonnte" <?= ($waGateway['provider'] ?? '') === 'fonnte' ? 'selected' : '' ?>>Fonnte API</option>
+                                    </select>
+                                </label>
+                                <label>
+                                    <span style="display: block; font-weight: 600; margin-bottom: 2px;">Base URL Gateway</span>
+                                    <input type="url" name="base_url" class="control" value="<?= esc($waGateway['base_url'] ?? '') ?>" placeholder="https://waha.domainanda.com" style="padding: 6px 8px; font-size: 12px;">
+                                </label>
+                                <label>
+                                    <span style="display: block; font-weight: 600; margin-bottom: 2px;">API Key / Token</span>
+                                    <input type="text" name="api_key" class="control" value="<?= esc($waGateway['api_key'] ?? '') ?>" placeholder="X-Api-Key / Token" style="padding: 6px 8px; font-size: 12px;">
+                                </label>
+                                <label>
+                                    <span style="display: block; font-weight: 600; margin-bottom: 2px;">Nama Session (WAHA / Evolution)</span>
+                                    <input type="text" name="session_name" class="control" value="<?= esc($waGateway['session_name'] ?? 'default') ?>" placeholder="default" style="padding: 6px 8px; font-size: 12px;">
+                                </label>
+                                <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 8px; padding: 8px;">
+                                    <span style="display: block; font-weight: 700; font-size: 11px; color: #334155; margin-bottom: 4px;">URL Webhook (Pasang di WAHA / Gateway):</span>
+                                    <div style="display: flex; gap: 4px;">
+                                        <input type="text" id="waWebhookUrlInput" readonly value="<?= esc($waGateway['webhook_url'] ?? '') ?>" class="control" style="padding: 4px 6px; font-size: 11px; background: #fff;">
+                                        <button type="button" class="ghost-button compact-button" onclick="copyWaWebhookUrl(this)" style="font-size: 11px; padding: 4px 8px;">Salin</button>
+                                    </div>
+                                    <small style="display: block; color: #64748b; font-size: 10.5px; margin-top: 4px; line-height: 1.35;">
+                                        Di Dokploy, deploy image <code>devlikeapro/waha</code>, scan QR WhatsApp, lalu arahkan event <code>message</code> &amp; <code>message.any</code> ke URL Webhook ini agar chat masuk &amp; keluar otomatis muncul di bubble CRM.
+                                    </small>
+                                </div>
+                                <div id="waGatewayTestStatus" style="font-size: 11px; font-weight: 600; min-height: 14px;"></div>
+                                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                    <button type="button" class="ghost-button compact-button" onclick="testWaGatewayConnection(this)" style="font-size: 11.5px;">Tes Koneksi</button>
+                                    <button type="submit" class="primary-button compact-button" style="font-size: 11.5px; font-weight: 700;">Simpan Gateway</button>
+                                </div>
+                            </form>
+                        </details>
+                    </section>
                 <?php endif; ?>
             </aside>
         </div>
@@ -1441,7 +1499,14 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                 <!-- Left Column: Interactive WhatsApp Chat & Image Generator -->
                 <section class="crm-wa-chat-col">
                     <div class="crm-wa-chat-subbar">
-                        <span>💬 <strong>Ruang Chat WhatsApp CRM</strong> (Tersimpan di Aplikasi & Siap Jadi Bukti Gambar)</span>
+                        <span>
+                            💬 <strong>Ruang Chat WhatsApp CRM</strong>
+                            <?php if (! empty($waGateway['enabled'])): ?>
+                                <span style="display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:#dcfce7;color:#15803d;font-size:10.5px;font-weight:800;">🟢 Auto-Sync Gateway 2-Arah Aktif</span>
+                            <?php else: ?>
+                                <span style="display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;background:#f1f5f9;color:#475569;font-size:10.5px;font-weight:700;">⚪ Mode Manual (Catat / Screenshot)</span>
+                            <?php endif; ?>
+                        </span>
                         <span id="crm-wa-status-toast" style="color:#059669;font-weight:700;"></span>
                     </div>
 
@@ -1469,8 +1534,8 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                                 placeholder="Ketik pesan WhatsApp untuk siswa atau klik tombol AI di sebelah kanan..."
                             ></textarea>
                             <div class="crm-wa-send-btns">
-                                <button type="button" class="crm-wa-btn-send-wa" id="crm-wa-send-and-open-btn" title="Simpan ke riwayat chat aplikasi & buka WhatsApp siswa dengan pesan ini">
-                                    🚀 Kirim ke WA & Simpan
+                                <button type="button" class="crm-wa-btn-send-wa" id="crm-wa-send-and-open-btn" title="<?= ! empty($waGateway['enabled']) ? 'Kirim langsung ke WhatsApp siswa via WA Gateway & simpan ke bubble CRM' : 'Simpan ke riwayat chat aplikasi & buka WhatsApp siswa dengan pesan ini' ?>">
+                                    <?= ! empty($waGateway['enabled']) ? '🚀 Kirim via WA Gateway & Simpan' : '🚀 Kirim ke WA & Simpan' ?>
                                 </button>
                                 <button type="button" class="crm-wa-btn-log-only" id="crm-wa-save-bubble-btn" title="Tambahkan ke gelembung chat di aplikasi tanpa membuka tab baru">
                                     ➕ Simpan di Bubble Chat
@@ -1940,6 +2005,7 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                     renderChatStream();
                     renderAiVariants(res.ai_quick);
                     renderSavedGallery(res.logs || []);
+                    startChatPolling(leadId);
 
                     if (focusCapture) {
                         setTimeout(() => {
@@ -1951,6 +2017,45 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                 .catch(() => showToast('Gagal menghubungi server CRM.', true));
         }
 
+        const WA_GATEWAY_ENABLED = <?= ! empty($waGateway['enabled']) ? 'true' : 'false' ?>;
+        let waPollTimer = null;
+
+        function stopChatPolling() {
+            if (waPollTimer) {
+                clearInterval(waPollTimer);
+                waPollTimer = null;
+            }
+        }
+
+        function startChatPolling(leadId) {
+            stopChatPolling();
+            if (!WA_GATEWAY_ENABLED) return;
+            waPollTimer = setInterval(() => {
+                if (drawer.hidden || !activeLead || String(activeLead.id) !== String(leadId)) {
+                    stopChatPolling();
+                    return;
+                }
+                fetch(BASE_CRM_URL + '/leads/' + leadId + '/chat?poll=1', {
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                })
+                    .then(r => r.json())
+                    .then(res => {
+                        if (!res || !res.ok || !Array.isArray(res.messages)) return;
+                        if (res.messages.length !== activeMessages.length) {
+                            activeMessages = res.messages;
+                            renderChatStream();
+                            if (res.lead && res.lead.stage && res.lead.stage !== activeLead.stage) {
+                                activeLead.stage = res.lead.stage;
+                                formStage.value = res.lead.stage;
+                                stageBadgeEl.textContent = res.lead.stage + (activeLead.label ? ' • ' + activeLead.label : '');
+                            }
+                            showToast('💬 Pesan baru diterima otomatis dari WhatsApp!');
+                        }
+                    })
+                    .catch(() => {});
+            }, 4000);
+        }
+
         document.querySelectorAll('[data-open-wa-workspace]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const leadId = btn.getAttribute('data-open-wa-workspace');
@@ -1959,9 +2064,9 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             });
         });
 
-        closeBtn.addEventListener('click', () => { drawer.hidden = true; });
+        closeBtn.addEventListener('click', () => { drawer.hidden = true; stopChatPolling(); });
         drawer.addEventListener('click', e => {
-            if (e.target === drawer) drawer.hidden = true;
+            if (e.target === drawer) { drawer.hidden = true; stopChatPolling(); }
         });
 
         function appendChatMessage(openWaAfter) {
@@ -1973,7 +2078,7 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                 return;
             }
 
-            if (openWaAfter && activeSenderMode === 'agent') {
+            if (openWaAfter && activeSenderMode === 'agent' && !WA_GATEWAY_ENABLED) {
                 const waNum = activeLead.whatsapp_normalized || '';
                 if (waNum) {
                     const waUrl = 'https://wa.me/' + encodeURIComponent(waNum) + '?text=' + encodeURIComponent(text);
@@ -1986,7 +2091,8 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             postForm(BASE_CRM_URL + '/leads/' + activeLead.id + '/chat', {
                 sender_type: activeSenderMode,
                 message: text,
-                sent_via_wa: openWaAfter ? 1 : 0
+                sent_via_wa: openWaAfter ? 1 : 0,
+                send_via_gateway: (openWaAfter && WA_GATEWAY_ENABLED) ? 1 : 0
             }).then(res => {
                 if (!res || !res.ok) {
                     showToast((res && res.message) || 'Gagal menyimpan pesan.', true);
@@ -2000,9 +2106,15 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                 }
                 msgInput.value = '';
                 renderChatStream();
-                showToast(activeSenderMode === 'student'
-                    ? '✓ Balasan siswa dicatat! Klik "Analisis Percakapan" untuk rekomendasi AI.'
-                    : '✓ Pesan tercatat di ruang chat WhatsApp CRM!');
+                if (activeSenderMode === 'student') {
+                    showToast('✓ Balasan siswa dicatat! Klik "Analisis Percakapan" untuk rekomendasi AI.');
+                } else if (WA_GATEWAY_ENABLED && openWaAfter) {
+                    showToast(res.gateway_sent
+                        ? '✓ Terkirim ke WhatsApp siswa via Gateway & tersimpan!'
+                        : ('⚠ Tersimpan di CRM, gateway info: ' + (res.gateway_info || 'gagal kirim')), !res.gateway_sent);
+                } else {
+                    showToast('✓ Pesan tercatat di ruang chat WhatsApp CRM!');
+                }
             });
         }
 
@@ -2569,6 +2681,55 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
     })();
     </script>
     <?php endif; ?>
+
+    <script>
+    function copyWaWebhookUrl(btn) {
+        const input = document.getElementById('waWebhookUrlInput');
+        if (!input || !input.value) return;
+        navigator.clipboard?.writeText(input.value).then(() => {
+            if (btn) {
+                const orig = btn.textContent;
+                btn.textContent = 'Tersalin!';
+                setTimeout(() => { btn.textContent = orig; }, 1500);
+            }
+        }).catch(() => {
+            input.select();
+            document.execCommand('copy');
+        });
+    }
+
+    function testWaGatewayConnection(btn) {
+        const statusEl = document.getElementById('waGatewayTestStatus');
+        const orig = btn ? btn.textContent : '';
+        if (btn) { btn.disabled = true; btn.textContent = 'Menguji...'; }
+        if (statusEl) { statusEl.style.color = '#64748b'; statusEl.textContent = 'Menghubungi WA Gateway...'; }
+
+        const tokenInput = document.querySelector('input[name="_token"]');
+        const body = new URLSearchParams();
+        if (tokenInput) body.append('_token', tokenInput.value);
+
+        fetch('<?= site_url('crm/whatsapp/test') ?>', {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: body.toString(),
+        })
+            .then(r => r.json())
+            .then(res => {
+                if (!statusEl) return;
+                statusEl.style.color = (res && res.ok) ? '#059669' : '#dc2626';
+                statusEl.textContent = (res && res.message) ? res.message : 'Tidak ada respons dari gateway.';
+            })
+            .catch(() => {
+                if (statusEl) {
+                    statusEl.style.color = '#dc2626';
+                    statusEl.textContent = 'Gagal menghubungi server EventHub.';
+                }
+            })
+            .finally(() => {
+                if (btn) { btn.disabled = false; btn.textContent = orig; }
+            });
+    }
+    </script>
 
     <x-script />
 </body>

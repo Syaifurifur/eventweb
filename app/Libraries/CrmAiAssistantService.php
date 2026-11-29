@@ -46,7 +46,7 @@ class CrmAiAssistantService
         return trim($text);
     }
 
-    public function generateMessage(array $lead, string $intent = 'sapaan_awal', string $customPrompt = '', array $chatHistory = []): array
+    public function generateMessage(array $lead, string $intent = 'sapaan_awal', string $customPrompt = '', array $chatHistory = [], bool $allowRemoteAi = true): array
     {
         $studentName = trim((string) ($lead['student_name'] ?? 'Calon Mahasiswa'));
         $school = trim((string) ($lead['school_origin'] ?? 'Sekolah'));
@@ -64,7 +64,7 @@ class CrmAiAssistantService
 
         $fallbackVariants = $this->buildContextualMessageVariants($studentName, $school, $campus, $eventTitle, $stage, $label, $reason, $intent, $customPrompt);
 
-        if ($this->isConfigured()) {
+        if ($allowRemoteAi && $this->isConfigured()) {
             try {
                 $historyLines = [];
                 foreach (array_slice($chatHistory, -6) as $msg) {
@@ -271,7 +271,7 @@ PROMPT;
                 : '',
         ];
 
-        if ($this->isConfigured()) {
+        if ($allowRemoteAi && $this->isConfigured()) {
             try {
                 $prompt = <<<PROMPT
 Anda adalah AI Coach & Strategist CRM Admisi Perguruan Tinggi.
@@ -498,7 +498,8 @@ PROMPT;
                 'x-goog-api-key: ' . $this->config->apiKey,
             ],
             CURLOPT_POSTFIELDS => json_encode($payload),
-            CURLOPT_TIMEOUT => (int) ($this->config->timeout ?? 20),
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => min(12, max(5, (int) ($this->config->timeout ?? 12))),
         ]);
 
         $body = curl_exec($ch);
