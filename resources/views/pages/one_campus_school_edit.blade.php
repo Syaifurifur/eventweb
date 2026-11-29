@@ -65,19 +65,28 @@ $schoolDataForModal = [
 </div>
 
 <!-- CARD STATUS VERIFIKASI BJS OLEH ADMIN -->
-<?php $isBjsActive = ($school['bjs_status'] ?? '') === 'Aktif'; ?>
-<div style="background: <?= $isBjsActive ? 'rgba(16, 185, 129, 0.12)' : 'rgba(245, 158, 11, 0.12)' ?>; border: 1px solid <?= $isBjsActive ? 'rgba(16, 185, 129, 0.4)' : 'rgba(245, 158, 11, 0.4)' ?>; border-radius: 10px; padding: 16px 20px; margin-bottom: 22px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;">
-    <div style="display: flex; align-items: flex-start; gap: 14px;">
-        <div style="width: 44px; height: 44px; border-radius: 10px; background: <?= $isBjsActive ? '#10b981' : '#f59e0b' ?>; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 1.4rem; font-weight: 800; shrink-0;">
-            <?= $isBjsActive ? '&#10003;' : '&#9203;' ?>
+<?php
+$bjsStatusVal = (string) ($school['bjs_status'] ?? 'Belum Aktif');
+$isBjsActive = $bjsStatusVal === 'Aktif';
+$isBjsRevision = $bjsStatusVal === 'Perlu Revisi';
+$isBjsRevised = $bjsStatusVal === 'Sudah Direvisi';
+$bjsNoteText = trim((string) ($school['bjs_notes'] ?? ''));
+$bannerBg = $isBjsActive ? 'rgba(16, 185, 129, 0.12)' : ($isBjsRevision ? 'rgba(239, 68, 68, 0.10)' : ($isBjsRevised ? 'rgba(59, 130, 246, 0.10)' : 'rgba(245, 158, 11, 0.12)'));
+$bannerBorder = $isBjsActive ? 'rgba(16, 185, 129, 0.4)' : ($isBjsRevision ? 'rgba(239, 68, 68, 0.45)' : ($isBjsRevised ? 'rgba(59, 130, 246, 0.45)' : 'rgba(245, 158, 11, 0.4)'));
+$iconBg = $isBjsActive ? '#10b981' : ($isBjsRevision ? '#dc2626' : ($isBjsRevised ? '#2563eb' : '#f59e0b'));
+?>
+<div style="background: <?= $bannerBg ?>; border: 1px solid <?= $bannerBorder ?>; border-radius: 10px; padding: 16px 20px; margin-bottom: 22px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px;">
+    <div style="display: flex; align-items: flex-start; gap: 14px; flex: 1 1 380px;">
+        <div style="width: 44px; height: 44px; border-radius: 10px; background: <?= $iconBg ?>; color: #fff; display: flex; align-items: center; justify-content: center; font-size: 1.4rem; font-weight: 800; flex-shrink: 0;">
+            <?= $isBjsActive ? '&#10003;' : ($isBjsRevision ? '!' : ($isBjsRevised ? '&#8635;' : '&#9203;')) ?>
         </div>
         <div>
             <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
                 <span style="font-size: 0.74rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-muted, #64748b);">
                     Program Beasiswa Juara Sekolah (BJS)
                 </span>
-                <span class="status <?= $isBjsActive ? 'status-selesai' : 'status-menunggu' ?>" style="font-size: 0.8rem; font-weight: 800; padding: 3px 10px;">
-                    <?= $isBjsActive ? '✓ BJS AKTIF &amp; TERVERIFIKASI' : '⏳ BJS BELUM AKTIF (MENUNGGU VERIFIKASI ADMIN)' ?>
+                <span class="status <?= $isBjsActive ? 'status-selesai' : ($isBjsRevision ? 'status-ditolak' : ($isBjsRevised ? 'status-disetujui' : 'status-menunggu')) ?>" style="font-size: 0.8rem; font-weight: 800; padding: 3px 10px;">
+                    <?= $isBjsActive ? '✓ BJS AKTIF &amp; TERVERIFIKASI' : ($isBjsRevision ? '⚠ PERLU REVISI (UPLOAD ULANG)' : ($isBjsRevised ? '🔄 SUDAH DIREVISI (SIAP VERIFIKASI ULANG)' : '⏳ BJS BELUM AKTIF (MENUNGGU VERIFIKASI ADMIN)')) ?>
                 </span>
             </div>
             <div style="margin-top: 4px; font-size: 0.84rem; color: var(--text-main, #1e293b);">
@@ -89,29 +98,51 @@ $schoolDataForModal = [
                             pada <?= esc(date('d M Y H:i', strtotime($school['bjs_verified_at']))) ?>
                         </span>
                     <?php endif; ?>
+                <?php elseif ($isBjsRevision): ?>
+                    Pengajuan BJS/MoU sekolah ini <strong>perlu direvisi dan di-upload ulang</strong> sebelum dapat diverifikasi oleh Administrasi / Superadmin.
+                <?php elseif ($isBjsRevised): ?>
+                    Pengunggah <strong>sudah melakukan revisi dan memperbarui data/dokumen</strong>. Silakan Administrasi / Superadmin meninjau ulang dan melakukan verifikasi BJS.
                 <?php else: ?>
-                    Sekolah ini terdaftar di Sixty School namun <strong>belum diverifikasi aktif</strong> menerima kuota Beasiswa Juara Sekolah (BJS). Admin dapat menekan tombol verifikasi di samping untuk mengaktifkannya.
+                    Sekolah ini terdaftar di Sixty School namun <strong>belum diverifikasi aktif</strong> menerima kuota Beasiswa Juara Sekolah (BJS).
                 <?php endif; ?>
             </div>
+            <?php if ($bjsNoteText !== ''): ?>
+                <div style="margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: rgba(255, 255, 255, 0.85); border: 1px solid <?= $isBjsRevision ? '#fca5a5' : '#cbd5e1' ?>; font-size: 0.84rem; color: #7f1d1d;">
+                    <strong>Komentar / Catatan Revisi Administrasi:</strong> <?= esc($bjsNoteText) ?>
+                </div>
+            <?php endif; ?>
         </div>
     </div>
 
     <?php if (! empty($canVerifyBjs)): ?>
-    <!-- Tombol Aksi Verifikasi BJS Cepat (khusus Administrasi & Superadmin) -->
-    <form action="<?= site_url('one-campus/schools/' . $schoolId . '/verify-bjs') ?>" method="post" style="margin: 0;">
-        <?= csrf_field() ?>
-        <?php if ($isBjsActive): ?>
-            <input type="hidden" name="action" value="unverify">
-            <button type="submit" class="ghost-button" style="color: #ef4444; border-color: #fca5a5; font-weight: 600; padding: 8px 16px; font-size: 0.82rem;" onclick="return confirm('Batalkan verifikasi BJS untuk sekolah ini? Status akan kembali menjadi Belum Aktif.');">
-                ✕ Batalkan Verifikasi BJS
-            </button>
-        <?php else: ?>
-            <input type="hidden" name="action" value="verify">
-            <button type="submit" class="primary-button" style="background: #059669; border-color: #059669; color: #ffffff; font-weight: 700; padding: 9px 18px; font-size: 0.86rem; box-shadow: 0 4px 12px rgba(5,150,105,0.25); display: inline-flex; align-items: center; gap: 6px;" onclick="return confirm('Verifikasi dan aktifkan status penerima Beasiswa Juara Sekolah (BJS) untuk <?= esc($school['school_name'], 'attr') ?>?');">
-                <span>&#10003;</span> Verifikasi &amp; Aktifkan BJS
-            </button>
+    <!-- Tombol Aksi Verifikasi & Revisi BJS (khusus Administrasi & Superadmin) -->
+    <div style="display: flex; flex-direction: column; gap: 8px; align-items: flex-end;">
+        <form action="<?= site_url('one-campus/schools/' . $schoolId . '/verify-bjs') ?>" method="post" style="margin: 0; display: flex; gap: 8px; flex-wrap: wrap;">
+            <?= csrf_field() ?>
+            <?php if ($isBjsActive): ?>
+                <input type="hidden" name="action" value="unverify">
+                <button type="submit" class="ghost-button" style="color: #ef4444; border-color: #fca5a5; font-weight: 600; padding: 8px 16px; font-size: 0.82rem;" onclick="return confirm('Batalkan verifikasi BJS untuk sekolah ini? Status akan kembali menjadi Belum Aktif.');">
+                    ✕ Batalkan Verifikasi BJS
+                </button>
+            <?php else: ?>
+                <input type="hidden" name="action" value="verify">
+                <button type="submit" class="primary-button" style="background: #059669; border-color: #059669; color: #ffffff; font-weight: 700; padding: 9px 18px; font-size: 0.86rem; box-shadow: 0 4px 12px rgba(5,150,105,0.25); display: inline-flex; align-items: center; gap: 6px;" onclick="return confirm('Verifikasi dan aktifkan status penerima Beasiswa Juara Sekolah (BJS) untuk <?= esc($school['school_name'], 'attr') ?>?');">
+                    <span>&#10003;</span> Verifikasi &amp; Aktifkan BJS
+                </button>
+            <?php endif; ?>
+        </form>
+        <?php if (! $isBjsActive): ?>
+            <details style="width: 100%; max-width: 340px;">
+                <summary style="cursor: pointer; font-size: 0.8rem; font-weight: 700; color: #b91c1c; text-align: right;">⚠ Minta Revisi / Tambah Komentar</summary>
+                <form action="<?= site_url('one-campus/schools/' . $schoolId . '/verify-bjs') ?>" method="post" style="margin-top: 8px; display: flex; flex-direction: column; gap: 6px;">
+                    <?= csrf_field() ?>
+                    <input type="hidden" name="action" value="revision">
+                    <textarea class="control" name="bjs_notes" rows="2" required placeholder="Tulis komentar revisi untuk pengunggah..." style="font-size: 0.82rem;"><?= esc($bjsNoteText) ?></textarea>
+                    <button type="submit" class="primary-button compact-button" style="background: #dc2626; border-color: #dc2626; color: #fff; font-weight: 700;">Kirim Komentar Revisi</button>
+                </form>
+            </details>
         <?php endif; ?>
-    </form>
+    </div>
     <?php endif; ?>
 </div>
 
@@ -217,11 +248,13 @@ $schoolDataForModal = [
                 <span style="display: block; font-size: 0.84rem; font-weight: 600; margin-bottom: 4px;">Status BJS</span>
                 <?php if (! empty($canVerifyBjs)): ?>
                     <select class="control" name="bjs_status">
-                        <option value="Belum Aktif" <?= ($school['bjs_status'] ?? '') !== 'Aktif' ? 'selected' : '' ?>>⏳ Belum Aktif</option>
-                        <option value="Aktif" <?= ($school['bjs_status'] ?? '') === 'Aktif' ? 'selected' : '' ?>>✓ Aktif (Terverifikasi)</option>
+                        <option value="Belum Aktif" <?= $bjsStatusVal === 'Belum Aktif' ? 'selected' : '' ?>>⏳ Belum Aktif</option>
+                        <option value="Perlu Revisi" <?= $bjsStatusVal === 'Perlu Revisi' ? 'selected' : '' ?>>⚠ Perlu Revisi</option>
+                        <option value="Sudah Direvisi" <?= $bjsStatusVal === 'Sudah Direvisi' ? 'selected' : '' ?>>🔄 Sudah Direvisi</option>
+                        <option value="Aktif" <?= $bjsStatusVal === 'Aktif' ? 'selected' : '' ?>>✓ Aktif (Terverifikasi)</option>
                     </select>
                 <?php else: ?>
-                    <input class="control" type="text" value="<?= ($school['bjs_status'] ?? '') === 'Aktif' ? '✓ Aktif (Terverifikasi)' : '⏳ Belum Aktif' ?>" disabled title="Verifikasi BJS hanya dapat dilakukan oleh Role Administrasi dan Superadmin">
+                    <input class="control" type="text" value="<?= $isBjsActive ? '✓ Aktif (Terverifikasi)' : ($isBjsRevision ? '⚠ Perlu Revisi' : ($isBjsRevised ? '🔄 Sudah Direvisi' : '⏳ Belum Aktif')) ?>" disabled title="Verifikasi BJS hanya dapat dilakukan oleh Role Administrasi dan Superadmin">
                 <?php endif; ?>
             </label>
             <label>

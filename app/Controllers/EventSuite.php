@@ -5542,8 +5542,14 @@ class EventSuite extends BaseController
             $mouUrl = ! empty($item['mou_file'])
                 ? site_url('one-campus/schools/' . $item['id'] . '/mou')
                 : (string) ($item['mou_drive_link'] ?? '-');
-            $isBjsActive = ($item['bjs_status'] ?? '') === 'Aktif';
-            $bjsVerificationLabel = $isBjsActive ? 'Sudah Diverifikasi (BJS Aktif)' : 'Belum Diverifikasi (Belum Aktif)';
+            $bjsRawStatus = (string) ($item['bjs_status'] ?? 'Belum Aktif');
+            $isBjsActive = $bjsRawStatus === 'Aktif';
+            $bjsVerificationLabel = match ($bjsRawStatus) {
+                'Aktif' => 'Sudah Diverifikasi (BJS Aktif)',
+                'Perlu Revisi' => 'Perlu Revisi',
+                'Sudah Direvisi' => 'Sudah Direvisi (Menunggu Verifikasi Ulang)',
+                default => 'Belum Diverifikasi (Belum Aktif)',
+            };
             $bjsVerifierName = $isBjsActive ? (string) (($item['bjs_verifier_name'] ?? '') ?: '-') : '-';
             $bjsVerifiedAt = $isBjsActive ? (string) (($item['bjs_verified_at'] ?? '') ?: '-') : '-';
 
@@ -5897,18 +5903,29 @@ class EventSuite extends BaseController
         $bjsStatus = (string) ($report['bjs_status'] ?? 'Belum Aktif');
         $bjsVerifiedAt = $report['bjs_verified_at'] ?? null;
         $bjsVerifiedBy = $report['bjs_verified_by'] ?? null;
+        $bjsNotes = $report['bjs_notes'] ?? null;
+        $wasRevisionSubmitted = false;
         if ($this->canVerifyOneCampusBjs()) {
             $requestedBjsStatus = trim((string) $this->request->getPost('bjs_status'));
-            if (in_array($requestedBjsStatus, ['Aktif', 'Belum Aktif'], true)) {
+            $requestedBjsNotes = trim((string) $this->request->getPost('bjs_notes'));
+            if (in_array($requestedBjsStatus, ['Aktif', 'Belum Aktif', 'Perlu Revisi', 'Sudah Direvisi'], true)) {
                 $bjsStatus = $requestedBjsStatus;
                 if ($bjsStatus === 'Aktif' && ($report['bjs_status'] ?? '') !== 'Aktif') {
                     $bjsVerifiedAt = date('Y-m-d H:i:s');
                     $bjsVerifiedBy = (int) session('user.id');
-                } elseif ($bjsStatus === 'Belum Aktif') {
+                    $bjsNotes = $requestedBjsNotes !== '' ? $requestedBjsNotes : null;
+                } elseif (in_array($bjsStatus, ['Belum Aktif', 'Perlu Revisi', 'Sudah Direvisi'], true)) {
                     $bjsVerifiedAt = null;
                     $bjsVerifiedBy = null;
+                    if ($requestedBjsNotes !== '') {
+                        $bjsNotes = $requestedBjsNotes;
+                    }
                 }
             }
+        } elseif ($bjsStatus === 'Perlu Revisi') {
+            // Pengunggah sudah melakukan revisi data/MoU -> tandai Sudah Direvisi agar Administrasi/Superadmin tahu
+            $bjsStatus = 'Sudah Direvisi';
+            $wasRevisionSubmitted = true;
         }
 
         $resolvedCampusId = $this->oneCampusInputCampusId($report['campus_id'] ?? null);
@@ -5930,9 +5947,10 @@ class EventSuite extends BaseController
             'position' => trim((string) $this->request->getPost('position')) ?: 'Kontak Sekolah',
             'pmb_count' => (int) $this->request->getPost('pmb_count'),
             'status' => trim((string) $this->request->getPost('status')) ?: 'Aktif',
-            'bjs_status' => in_array($bjsStatus, ['Aktif', 'Belum Aktif'], true) ? $bjsStatus : ($report['bjs_status'] ?? 'Belum Aktif'),
+            'bjs_status' => in_array($bjsStatus, ['Aktif', 'Belum Aktif', 'Perlu Revisi', 'Sudah Direvisi'], true) ? $bjsStatus : ($report['bjs_status'] ?? 'Belum Aktif'),
             'bjs_verified_at' => $bjsVerifiedAt,
             'bjs_verified_by' => $bjsVerifiedBy,
+            'bjs_notes' => $bjsNotes,
             'pmb_period' => $pmbPeriod,
             'mou_file' => $mouFile,
             'mou_drive_link' => $mouDriveLink,
@@ -5941,6 +5959,30 @@ class EventSuite extends BaseController
         ];
 
         $model->update($id, $updatePayload);
+
+        if ($wasRevisionSubmitted) {
+            $reviserName = (string) (session('user.name') ?: 'Pengunggah');
+            $adminRecipients = (new UserModel())
+                ->whereIn('role', ['Administrasi', 'Admin Sistem', 'Super Admin', 'Superadmin', 'Admin'])
+                ->where('status', 'Aktif')
+                ->findAll();
+            $notifModel = new NotificationModel();
+            $notifMsg = 'Revisi BJS Selesai Diperbarui (' . $schoolName . ') oleh ' . $reviserName . ' — siap diverifikasi ulang.';
+            if (mb_strlen($notifMsg) > 250) {
+                $notifMsg = mb_substr($notifMsg, 0, 247) . '...';
+            }
+            foreach ($adminRecipients as $adminUser) {
+                $uid = (int) ($adminUser['id'] ?? 0);
+                if ($uid > 0) {
+                    $notifModel->insert([
+                        'user_id' => $uid,
+                        'type' => 'sixty-school',
+                        'message' => $notifMsg,
+                        'read_at' => null,
+                    ]);
+                }
+            }
+        }
 
         if ($hasNewMouUpload) {
             $currentUserId = (int) session('user.id');
@@ -6103,8 +6145,14 @@ class EventSuite extends BaseController
         $notes = trim((string) $this->request->getPost('bjs_notes'));
 
         $newStatus = 'Aktif';
-        if ($targetAction === 'unverify' || $targetAction === 'nonaktif' || ($targetAction === '' && $currentStatus === 'Aktif')) {
+        if ($targetAction === 'revision') {
+            $newStatus = 'Perlu Revisi';
+        } elseif ($targetAction === 'unverify' || $targetAction === 'nonaktif' || ($targetAction === '' && $currentStatus === 'Aktif')) {
             $newStatus = 'Belum Aktif';
+        }
+
+        if ($newStatus === 'Perlu Revisi' && $notes === '') {
+            return redirect()->back()->with('error', 'Mohon isi komentar/catatan revisi BJS terlebih dahulu untuk pengunggah.');
         }
 
         $userId = (int) session('user.id');
@@ -6115,9 +6163,29 @@ class EventSuite extends BaseController
                 'bjs_status' => 'Aktif',
                 'bjs_verified_at' => date('Y-m-d H:i:s'),
                 'bjs_verified_by' => $userId,
-                'bjs_notes' => $notes !== '' ? $notes : ($report['bjs_notes'] ?? null),
+                'bjs_notes' => $notes !== '' ? $notes : null,
             ]);
             $msg = "Sukses! Program Beasiswa Juara Sekolah (BJS) untuk {$report['school_name']} telah BERHASIL DIVERIFIKASI dan DIAKTIFKAN oleh {$userName}!";
+        } elseif ($newStatus === 'Perlu Revisi') {
+            $model->update($id, [
+                'bjs_status' => 'Perlu Revisi',
+                'bjs_verified_at' => null,
+                'bjs_verified_by' => null,
+                'bjs_notes' => $notes,
+            ]);
+
+            $uploaderId = (int) ($report['created_by'] ?? 0);
+            if ($uploaderId > 0) {
+                $notifMsg = 'Revisi BJS Sixty School (' . ($report['school_name'] ?? 'Sekolah') . ') oleh ' . $userName . ': ' . $notes;
+                (new NotificationModel())->insert([
+                    'user_id' => $uploaderId,
+                    'type' => 'sixty-school',
+                    'message' => mb_strlen($notifMsg) > 250 ? mb_substr($notifMsg, 0, 247) . '...' : $notifMsg,
+                    'read_at' => null,
+                ]);
+            }
+
+            $msg = "Status BJS untuk {$report['school_name']} ditandai Perlu Revisi dengan komentar untuk pengunggah.";
         } else {
             $model->update($id, [
                 'bjs_status' => 'Belum Aktif',

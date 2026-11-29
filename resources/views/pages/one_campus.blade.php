@@ -519,6 +519,11 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                     <div>
                         <strong style="color: #0f172a;"><?= esc($mouRow['school_name'] ?? '-') ?></strong>
                         <span style="color: #64748b;">(<?= esc($mouRow['campus_name'] ?? 'Semua Kampus') ?>)</span>
+                        <?php if (($mouRow['bjs_status'] ?? '') === 'Sudah Direvisi'): ?>
+                            <span style="background: #dbeafe; color: #1d4ed8; font-size: 0.68rem; font-weight: 700; padding: 1px 6px; border-radius: 999px;">🔄 Sudah Direvisi</span>
+                        <?php elseif (($mouRow['bjs_status'] ?? '') === 'Perlu Revisi'): ?>
+                            <span style="background: #fee2e2; color: #b91c1c; font-size: 0.68rem; font-weight: 700; padding: 1px 6px; border-radius: 999px;">⚠ Perlu Revisi</span>
+                        <?php endif; ?>
                         <?php if ($mouTimeLabel !== ''): ?>
                             <span style="color: #94a3b8; font-size: 0.72rem;">&bull; <?= esc($mouTimeLabel) ?></span>
                         <?php endif; ?>
@@ -1071,7 +1076,13 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                             </span>
                         </td>
                         <td>
-                            <?php $isBjsActive = ($row['bjs_status'] ?? '') === 'Aktif'; ?>
+                            <?php
+                            $bjsStatusRow = (string) ($row['bjs_status'] ?? 'Belum Aktif');
+                            $isBjsActive = $bjsStatusRow === 'Aktif';
+                            $isBjsRevision = $bjsStatusRow === 'Perlu Revisi';
+                            $isBjsRevised = $bjsStatusRow === 'Sudah Direvisi';
+                            $bjsNotesRow = trim((string) ($row['bjs_notes'] ?? ''));
+                            ?>
                             <div style="display: flex; flex-direction: column; gap: 4px; align-items: flex-start;">
                                 <?php if ($isBjsActive): ?>
                                     <span class="status status-selesai" style="font-size: 0.74rem; font-weight: 700; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0;" title="Diverifikasi oleh <?= esc($row['bjs_verifier_name'] ?? 'Admin') ?> pada <?= esc($row['bjs_verified_at'] ?? '-') ?>">
@@ -1080,27 +1091,58 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                                     <?php if (! empty($row['bjs_verifier_name'])): ?>
                                         <span style="font-size: 0.68rem; color: var(--text-muted, #64748b);" title="<?= esc($row['bjs_verified_at'] ?? '') ?>">Oleh: <?= esc($row['bjs_verifier_name']) ?></span>
                                     <?php endif; ?>
+                                <?php elseif ($isBjsRevision): ?>
+                                    <span class="status status-ditolak" style="font-size: 0.74rem; font-weight: 700; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca;">
+                                        ⚠ Perlu Revisi
+                                    </span>
+                                <?php elseif ($isBjsRevised): ?>
+                                    <span class="status status-disetujui" style="font-size: 0.74rem; font-weight: 700; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;">
+                                        🔄 Sudah Direvisi (Siap Verifikasi)
+                                    </span>
                                 <?php else: ?>
                                     <span class="status status-menunggu" style="font-size: 0.74rem; font-weight: 700; background: #fffbeb; color: #b45309; border: 1px solid #fde68a;">
                                         ⏳ Belum Aktif
                                     </span>
                                 <?php endif; ?>
 
+                                <?php if ($bjsNotesRow !== ''): ?>
+                                    <div style="font-size: 0.72rem; line-height: 1.35; color: <?= $isBjsRevision ? '#991b1b' : '#475569' ?>; background: <?= $isBjsRevision ? '#fff5f5' : '#f8fafc' ?>; border: 1px solid <?= $isBjsRevision ? '#fecaca' : '#cbd5e1' ?>; border-radius: 6px; padding: 4px 7px; max-width: 240px;">
+                                        <strong>Catatan:</strong> <?= esc($bjsNotesRow) ?>
+                                    </div>
+                                <?php endif; ?>
+
+                                <?php if ($isBjsRevision && empty($canVerifyBjs)): ?>
+                                    <a href="<?= site_url('one-campus/schools/' . $row['id'] . '/edit') ?>" class="ghost-button compact-button" style="font-size: 0.68rem; padding: 2px 7px; color: #b91c1c; border-color: #fca5a5; font-weight: 700;">
+                                        Revisi &amp; Upload Ulang &rarr;
+                                    </a>
+                                <?php endif; ?>
+
                                 <?php if (! empty($canVerifyBjs)): ?>
-                                <!-- Tombol Verifikasi / Batalkan khusus Administrasi & Superadmin -->
-                                <form action="<?= site_url('one-campus/schools/' . $row['id'] . '/verify-bjs') ?>" method="post" style="display: inline-block; margin-top: 2px;">
-                                    <?= csrf_field() ?>
-                                    <input type="hidden" name="action" value="<?= $isBjsActive ? 'unverify' : 'verify' ?>">
-                                    <?php if ($isBjsActive): ?>
-                                        <button type="submit" class="ghost-button compact-button" style="font-size: 0.68rem; padding: 1px 6px; color: #94a3b8; border-color: #cbd5e1;" onclick="return confirm('Batalkan status verifikasi BJS untuk <?= esc($row['school_name'], 'attr') ?>?');" title="Batalkan verifikasi BJS">
-                                            Batalkan
-                                        </button>
-                                    <?php else: ?>
-                                        <button type="submit" class="primary-button compact-button" style="font-size: 0.7rem; padding: 2px 8px; background: #059669; border-color: #059669; color: #fff; font-weight: 700; display: inline-flex; align-items: center; gap: 3px;" onclick="return confirm('Verifikasi dan aktifkan program Beasiswa Juara Sekolah (BJS) untuk <?= esc($row['school_name'], 'attr') ?>?');" title="Verifikasi dan aktifkan BJS">
-                                            <span>&#10003;</span> Verifikasi BJS
+                                <!-- Tombol Verifikasi / Revisi / Batalkan khusus Administrasi & Superadmin -->
+                                <div style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px;">
+                                    <form action="<?= site_url('one-campus/schools/' . $row['id'] . '/verify-bjs') ?>" method="post" style="display: inline-block;">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="action" value="<?= $isBjsActive ? 'unverify' : 'verify' ?>">
+                                        <?php if ($isBjsActive): ?>
+                                            <button type="submit" class="ghost-button compact-button" style="font-size: 0.68rem; padding: 1px 6px; color: #94a3b8; border-color: #cbd5e1;" onclick="return confirm('Batalkan status verifikasi BJS untuk <?= esc($row['school_name'], 'attr') ?>?');" title="Batalkan verifikasi BJS">
+                                                Batalkan
+                                            </button>
+                                        <?php else: ?>
+                                            <button type="submit" class="primary-button compact-button" style="font-size: 0.7rem; padding: 2px 8px; background: #059669; border-color: #059669; color: #fff; font-weight: 700; display: inline-flex; align-items: center; gap: 3px;" onclick="return confirm('Verifikasi dan aktifkan program Beasiswa Juara Sekolah (BJS) untuk <?= esc($row['school_name'], 'attr') ?>?');" title="Verifikasi dan aktifkan BJS">
+                                                <span>&#10003;</span> Verifikasi BJS
+                                            </button>
+                                        <?php endif; ?>
+                                    </form>
+                                    <?php if (! $isBjsActive): ?>
+                                        <button type="button"
+                                                class="ghost-button compact-button"
+                                                style="font-size: 0.68rem; padding: 2px 7px; color: #b91c1c; border-color: #fca5a5; font-weight: 700;"
+                                                onclick="openBjsRevisionModal(<?= (int) $row['id'] ?>, '<?= esc($row['school_name'] ?? '-', 'js') ?>', '<?= esc($bjsNotesRow, 'js') ?>')"
+                                                title="Tambahkan komentar revisi untuk pengunggah">
+                                            ⚠ Revisi
                                         </button>
                                     <?php endif; ?>
-                                </form>
+                                </div>
                                 <?php endif; ?>
                             </div>
                         </td>
@@ -2432,7 +2474,47 @@ document.addEventListener('DOMContentLoaded', () => {
         setupSchoolNpsnLookup(schoolForm, '<?= site_url('one-campus/schools/lookup-npsn') ?>');
     }
 });
+
+function openBjsRevisionModal(schoolId, schoolName, existingNotes) {
+    const modal = document.getElementById('bjsRevisionModal');
+    const form = document.getElementById('bjsRevisionForm');
+    const title = document.getElementById('bjsRevisionSchoolName');
+    const textarea = document.getElementById('bjsRevisionNotes');
+    if (!modal || !form || !title || !textarea) return;
+    form.action = '<?= site_url('one-campus/schools') ?>/' + schoolId + '/verify-bjs';
+    title.textContent = schoolName || '-';
+    textarea.value = existingNotes || '';
+    modal.style.display = 'flex';
+    textarea.focus();
+}
+
+function closeBjsRevisionModal() {
+    const modal = document.getElementById('bjsRevisionModal');
+    if (modal) modal.style.display = 'none';
+}
 </script>
+
+<div id="bjsRevisionModal" style="display: none; position: fixed; inset: 0; z-index: 9999; background: rgba(15, 23, 42, 0.55); align-items: center; justify-content: center; padding: 16px;">
+    <div style="background: var(--surface, #ffffff); color: var(--text-main, #0f172a); border-radius: 12px; max-width: 480px; width: 100%; padding: 20px; box-shadow: 0 20px 40px rgba(0,0,0,0.25); border: 1px solid var(--border-color, #e2e8f0);">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+            <strong style="font-size: 1rem; color: #b91c1c;">⚠ Komentar Revisi BJS</strong>
+            <button type="button" onclick="closeBjsRevisionModal()" style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #64748b;">&times;</button>
+        </div>
+        <p style="font-size: 0.84rem; color: var(--text-muted, #475569); margin: 0 0 12px 0;">
+            Sekolah: <strong id="bjsRevisionSchoolName">-</strong><br>
+            Tuliskan bagian yang perlu diperbaiki agar pengunggah dapat merevisi dan meng-upload ulang dokumen sebelum diverifikasi.
+        </p>
+        <form id="bjsRevisionForm" method="post" action="">
+            <?= csrf_field() ?>
+            <input type="hidden" name="action" value="revision">
+            <textarea id="bjsRevisionNotes" name="bjs_notes" class="control" rows="4" required placeholder="Contoh: Tanda tangan kepala sekolah pada MoU belum ada / link Google Drive belum publik..."></textarea>
+            <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px;">
+                <button type="button" class="ghost-button compact-button" onclick="closeBjsRevisionModal()">Batal</button>
+                <button type="submit" class="primary-button compact-button" style="background: #dc2626; border-color: #dc2626; color: #fff; font-weight: 700;">Kirim Komentar Revisi</button>
+            </div>
+        </form>
+    </div>
+</div>
 
 <style>
 html.dark .school-autocomplete-dropdown {
