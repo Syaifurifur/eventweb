@@ -4,7 +4,6 @@ namespace App\Controllers;
 
 use App\Libraries\CrmAiAssistantService;
 use App\Libraries\EventHubCrmBridge;
-use App\Libraries\WhatsappGatewayService;
 use App\Models\CampusModel;
 use App\Models\CrmLeadLogModel;
 use App\Models\CrmLeadModel;
@@ -251,7 +250,6 @@ class CrmController extends BaseController
             'events' => $events,
             'campuses' => $this->crmCampusOptions($currentCrmCampusId),
             'filters' => $filters,
-            'waGateway' => WhatsappGatewayService::getSettings(),
             'leadPagination' => [
                 'current' => $currentPage,
                 'perPage' => $perPage,
@@ -364,7 +362,6 @@ class CrmController extends BaseController
             'campusScope' => $currentCrmCampusId,
             'analytics' => $analytics,
             'filters' => $filters,
-            'waGateway' => WhatsappGatewayService::getSettings(),
             'events' => $events,
             'campuses' => $this->crmCampusOptions($currentCrmCampusId),
             'agents' => $this->crmAgentOptions($currentCrmCampusId),
@@ -829,16 +826,6 @@ class CrmController extends BaseController
             ], true);
         }
 
-        // If agent sends chat and WA Gateway 2-Arah is active, dispatch directly via gateway
-        $gatewayResult = null;
-        if (
-            $senderType === 'agent'
-            && WhatsappGatewayService::isEnabled()
-            && (string) ($this->request->getPost('send_via_gateway') ?? '1') !== '0'
-        ) {
-            $gatewayResult = WhatsappGatewayService::sendText((string) ($lead['whatsapp'] ?? ''), $messageText);
-        }
-
         // If student replied and lead is still Tahap 1, automatically advance to Tahap 2 if requested
         $autoUpdated = false;
         if ($senderType === 'student' && ($lead['stage'] ?? 'Tahap 1') === 'Tahap 1') {
@@ -866,139 +853,6 @@ class CrmController extends BaseController
             ],
             'lead_stage' => $lead['stage'] ?? 'Tahap 1',
             'auto_updated' => $autoUpdated,
-            'gateway_sent' => $gatewayResult !== null ? (bool) ($gatewayResult['ok'] ?? false) : null,
-            'gateway_info' => $gatewayResult['message'] ?? null,
-        ]);
-    }
-
-    public function saveWhatsappGatewaySettings()
-    {
-        $this->requireCrmAdmin();
-
-        $saved = WhatsappGatewayService::saveSettings([
-            'enabled' => (string) $this->request->getPost('enabled') === '1',
-            'provider' => (string) $this->request->getPost('provider'),
-            'base_url' => (string) $this->request->getPost('base_url'),
-            'api_key' => (string) $this->request->getPost('api_key'),
-            'session_name' => (string) $this->request->getPost('session_name'),
-        ]);
-
-        return redirect()->to(site_url('crm'))->with(
-            'success',
-            'Pengaturan WA Gateway 2-Arah (' . strtoupper($saved['provider']) . ') berhasil disimpan.'
-        );
-    }
-
-    public function testWhatsappGatewayConnection()
-    {
-        $this->requireCrmAdmin();
-
-        $result = WhatsappGatewayService::testConnection();
-
-        return $this->jsonResponse($result, ! empty($result['ok']) ? 200 : 422);
-    }
-
-    public function whatsappWebhook()
-    {
-        if (strtoupper((string) request()->method()) === 'GET') {
-            return $this->jsonResponse(['ok' => true, 'status' => 'ready']);
-        }
-
-        $settings = WhatsappGatewayService::getSettings();
-        $expectedSecret = (string) ($settings['webhook_secret'] ?? '');
-        $providedToken = trim((string) ($this->request->getGet('token') ?? request()->header('X-Webhook-Secret', '')));
-
-        if ($expectedSecret === '' || ! hash_equals($expectedSecret, $providedToken)) {
-            return $this->jsonResponse(['ok' => false, 'message' => 'Token webhook tidak valid.'], 403);
-        }
-
-        $rawBody = (string) request()->getContent();
-        $payload = json_decode($rawBody, true);
-        if (! is_array($payload)) {
-            $payload = $this->request->getPost() ?: [];
-        }
-
-        $parsed = WhatsappGatewayService::parseWebhookPayload($payload);
-        if ($parsed === null) {
-            return $this->jsonResponse(['ok' => true, 'ignored' => true, 'reason' => 'Event bukan pesan teks personal.']);
-        }
-
-        $phone62 = $parsed['phone'];
-        $phone08 = str_starts_with($phone62, '62') ? ('0' . substr($phone62, 2)) : $phone62;
-
-        $leadModel = new CrmLeadModel();
-        $lead = $leadModel
-            ->groupStart()
-            ->where('whatsapp', $phone62)
-            ->orWhere('whatsapp', $phone08)
-            ->orWhere('whatsapp', '+' . $phone62)
-            ->groupEnd()
-            ->orderBy('id', 'DESC')
-            ->first();
-
-        if (! $lead) {
-            return $this->jsonResponse([
-                'ok' => true,
-                'matched' => false,
-                'phone' => $phone62,
-                'message' => 'Nomor WhatsApp belum terdaftar sebagai lead di CRM.',
-            ]);
-        }
-
-        $leadId = (int) $lead['id'];
-        $now = date('Y-m-d H:i:s');
-        $db = db_connect();
-        $msgId = 0;
-
-        if ($db->tableExists('crm_chat_messages')) {
-            // Deduplicate identical messages received within 60 seconds
-            $duplicate = $db->table('crm_chat_messages')
-                ->where('lead_id', $leadId)
-                ->where('sender_type', $parsed['sender_type'])
-                ->where('message', $parsed['message'])
-                ->where('created_at >=', date('Y-m-d H:i:s', time() - 60))
-                ->first();
-
-            if ($duplicate) {
-                return $this->jsonResponse(['ok' => true, 'matched' => true, 'duplicate' => true, 'lead_id' => $leadId]);
-            }
-
-            $senderName = $parsed['sender_type'] === 'student'
-                ? ((string) ($lead['student_name'] ?? ($parsed['sender_name'] ?: 'Siswa')))
-                : ((string) ($parsed['sender_name'] ?: 'WhatsApp PC/HP'));
-
-            $msgId = (int) $db->table('crm_chat_messages')->insert([
-                'lead_id' => $leadId,
-                'user_id' => null,
-                'sender_type' => $parsed['sender_type'],
-                'sender_name' => mb_substr($senderName, 0, 120),
-                'message' => $parsed['message'],
-                'attachment_image' => null,
-                'sent_via_wa' => 1,
-                'created_at' => $now,
-            ], true);
-        }
-
-        if ($parsed['sender_type'] === 'student') {
-            $updateData = ['responded_at' => $now];
-            if (($lead['stage'] ?? 'Tahap 1') === 'Tahap 1') {
-                $updateData['stage'] = 'Tahap 2';
-                $this->logCrmLeadChange(
-                    $lead,
-                    ['stage' => 'Tahap 2'],
-                    'chat_reply',
-                    'Balasan WhatsApp siswa masuk otomatis via Webhook Gateway (Naik ke Tahap 2).'
-                );
-            }
-            $leadModel->update($leadId, $updateData);
-        }
-
-        return $this->jsonResponse([
-            'ok' => true,
-            'matched' => true,
-            'lead_id' => $leadId,
-            'message_id' => $msgId,
-            'sender_type' => $parsed['sender_type'],
         ]);
     }
 
