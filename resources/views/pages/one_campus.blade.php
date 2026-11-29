@@ -1086,7 +1086,8 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                                     </span>
                                 <?php endif; ?>
 
-                                <!-- Tombol Verifikasi / Batalkan untuk Admin -->
+                                <?php if (! empty($canVerifyBjs)): ?>
+                                <!-- Tombol Verifikasi / Batalkan khusus Administrasi & Superadmin -->
                                 <form action="<?= site_url('one-campus/schools/' . $row['id'] . '/verify-bjs') ?>" method="post" style="display: inline-block; margin-top: 2px;">
                                     <?= csrf_field() ?>
                                     <input type="hidden" name="action" value="<?= $isBjsActive ? 'unverify' : 'verify' ?>">
@@ -1100,6 +1101,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                                         </button>
                                     <?php endif; ?>
                                 </form>
+                                <?php endif; ?>
                             </div>
                         </td>
                         <td>

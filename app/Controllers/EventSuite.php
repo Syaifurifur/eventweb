@@ -5250,6 +5250,7 @@ class EventSuite extends BaseController
             'mouUploadedCount' => $mouUploadedCount,
             'mouPendingNotificationSchools' => $mouPendingNotificationSchools,
             'mouPendingNotificationCount' => $mouPendingNotificationCount,
+            'canVerifyBjs' => $this->canVerifyOneCampusBjs(),
             'availablePmbPeriods' => $availablePmbPeriods,
             'pmbPeriodCounts' => $pmbPeriodCounts,
             'gdriveSettings' => $gdriveSettings,
@@ -5698,7 +5699,9 @@ class EventSuite extends BaseController
 
         $mouUploadedAt = ($mouFile !== null || $mouDriveLink !== '') ? date('Y-m-d H:i:s') : null;
 
-        $bjsStatus = trim((string) $this->request->getPost('bjs_status')) ?: 'Belum Aktif';
+        $bjsStatus = $this->canVerifyOneCampusBjs()
+            ? (trim((string) $this->request->getPost('bjs_status')) ?: 'Belum Aktif')
+            : 'Belum Aktif';
         $bjsVerifiedAt = $bjsStatus === 'Aktif' ? date('Y-m-d H:i:s') : null;
         $bjsVerifiedBy = $bjsStatus === 'Aktif' ? (int) session('user.id') : null;
 
@@ -5813,6 +5816,7 @@ class EventSuite extends BaseController
             'defaultPmbPeriod' => \App\Models\SystemSettingModel::getSetting('one_campus_default_pmb_period', 'Agustus 2026 - September 2027'),
             'gdriveSettings' => $gdriveSettings,
             'students' => $students,
+            'canVerifyBjs' => $this->canVerifyOneCampusBjs(),
         ]);
     }
 
@@ -5890,15 +5894,21 @@ class EventSuite extends BaseController
             ? date('Y-m-d H:i:s')
             : (($mouFile !== null || $mouDriveLink !== null) ? ($report['mou_uploaded_at'] ?? date('Y-m-d H:i:s')) : null);
 
-        $bjsStatus = trim((string) $this->request->getPost('bjs_status'));
+        $bjsStatus = (string) ($report['bjs_status'] ?? 'Belum Aktif');
         $bjsVerifiedAt = $report['bjs_verified_at'] ?? null;
         $bjsVerifiedBy = $report['bjs_verified_by'] ?? null;
-        if ($bjsStatus === 'Aktif' && ($report['bjs_status'] ?? '') !== 'Aktif') {
-            $bjsVerifiedAt = date('Y-m-d H:i:s');
-            $bjsVerifiedBy = (int) session('user.id');
-        } elseif ($bjsStatus === 'Belum Aktif') {
-            $bjsVerifiedAt = null;
-            $bjsVerifiedBy = null;
+        if ($this->canVerifyOneCampusBjs()) {
+            $requestedBjsStatus = trim((string) $this->request->getPost('bjs_status'));
+            if (in_array($requestedBjsStatus, ['Aktif', 'Belum Aktif'], true)) {
+                $bjsStatus = $requestedBjsStatus;
+                if ($bjsStatus === 'Aktif' && ($report['bjs_status'] ?? '') !== 'Aktif') {
+                    $bjsVerifiedAt = date('Y-m-d H:i:s');
+                    $bjsVerifiedBy = (int) session('user.id');
+                } elseif ($bjsStatus === 'Belum Aktif') {
+                    $bjsVerifiedAt = null;
+                    $bjsVerifiedBy = null;
+                }
+            }
         }
 
         $resolvedCampusId = $this->oneCampusInputCampusId($report['campus_id'] ?? null);
@@ -6068,21 +6078,24 @@ class EventSuite extends BaseController
         return redirect()->back()->with('error', 'Gagal mengunggah ke Google Drive: ' . $uploadResult['message']);
     }
 
+    private function canVerifyOneCampusBjs(): bool
+    {
+        $normRole = strtolower($this->normalizedRoleName((string) session('user.role')));
+
+        return in_array($normRole, ['administrasi', 'admin sistem', 'super admin', 'superadmin', 'admin'], true);
+    }
+
     public function verifyOneCampusSchoolBjs(int $id)
     {
-        $role = (string) session('user.role');
-        $normRole = strtolower($this->normalizedRoleName($role));
-        $isAdmin = in_array($normRole, ['admin sistem', 'super admin', 'dmer', 'admin', 'marketing akademik', 'markom'], true);
+        if (! $this->canVerifyOneCampusBjs()) {
+            return redirect()->back()->with('error', 'Hanya role Administrasi dan Superadmin yang berhak melakukan verifikasi program BJS.');
+        }
 
         $model = new OneCampusSchoolReportModel();
         $report = $model->find($id);
 
         if (! $report) {
             return redirect()->back()->with('error', 'Data sekolah penerima BJS tidak ditemukan.');
-        }
-
-        if (! $isAdmin && ! $this->canManageOneCampusReport($report)) {
-            return redirect()->back()->with('error', 'Anda tidak memiliki hak akses untuk memverifikasi program BJS sekolah ini.');
         }
 
         $currentStatus = (string) ($report['bjs_status'] ?? 'Belum Aktif');

@@ -96,7 +96,8 @@ $schoolDataForModal = [
         </div>
     </div>
 
-    <!-- Tombol Aksi Verifikasi BJS Cepat -->
+    <?php if (! empty($canVerifyBjs)): ?>
+    <!-- Tombol Aksi Verifikasi BJS Cepat (khusus Administrasi & Superadmin) -->
     <form action="<?= site_url('one-campus/schools/' . $schoolId . '/verify-bjs') ?>" method="post" style="margin: 0;">
         <?= csrf_field() ?>
         <?php if ($isBjsActive): ?>
@@ -111,6 +112,7 @@ $schoolDataForModal = [
             </button>
         <?php endif; ?>
     </form>
+    <?php endif; ?>
 </div>
 
 <section class="panel" style="border-top: 3px solid #0d9488; padding: 22px 24px;">
@@ -213,10 +215,14 @@ $schoolDataForModal = [
             </label>
             <label>
                 <span style="display: block; font-size: 0.84rem; font-weight: 600; margin-bottom: 4px;">Status BJS</span>
-                <select class="control" name="bjs_status">
-                    <option value="Belum Aktif" <?= ($school['bjs_status'] ?? '') !== 'Aktif' ? 'selected' : '' ?>>⏳ Belum Aktif</option>
-                    <option value="Aktif" <?= ($school['bjs_status'] ?? '') === 'Aktif' ? 'selected' : '' ?>>✓ Aktif (Terverifikasi)</option>
-                </select>
+                <?php if (! empty($canVerifyBjs)): ?>
+                    <select class="control" name="bjs_status">
+                        <option value="Belum Aktif" <?= ($school['bjs_status'] ?? '') !== 'Aktif' ? 'selected' : '' ?>>⏳ Belum Aktif</option>
+                        <option value="Aktif" <?= ($school['bjs_status'] ?? '') === 'Aktif' ? 'selected' : '' ?>>✓ Aktif (Terverifikasi)</option>
+                    </select>
+                <?php else: ?>
+                    <input class="control" type="text" value="<?= ($school['bjs_status'] ?? '') === 'Aktif' ? '✓ Aktif (Terverifikasi)' : '⏳ Belum Aktif' ?>" disabled title="Verifikasi BJS hanya dapat dilakukan oleh Role Administrasi dan Superadmin">
+                <?php endif; ?>
             </label>
             <label>
                 <span style="display: block; font-size: 0.84rem; font-weight: 600; margin-bottom: 4px;">Tahun PMB</span>
