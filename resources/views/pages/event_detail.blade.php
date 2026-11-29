@@ -348,7 +348,7 @@
                 <span class="eyebrow" style="color:#2563eb; font-weight:800;">Kuesioner Event • QR Code • Integrasi CRM</span>
                 <h2 style="margin:4px 0 6px;">Form Kuesioner Responden & Sinkronisasi CRM Workspace</h2>
                 <p style="margin:0; color:#475569; font-size:13.5px;">
-                    Buat pertanyaan kuesioner kustom untuk event ini. Data responden otomatis dianalisis dan diklasifikasikan ke dalam <strong>Prospek Prioritas (Chat di Awal)</strong> atau <strong>Follow-up Lanjutan</strong> dan tersinkron langsung ke <a href="<?= site_url('crm?event_id=' . urlencode((string) ($event['db_id'] ?? ''))) ?>" style="color:#2563eb; font-weight:700; text-decoration:underline;">CRM Workspace</a>.
+                    Buat pertanyaan kuesioner kustom untuk event ini. Data responden otomatis dianalisis dan diklasifikasikan ke dalam <strong>Prospek Prioritas (Chat di Awal)</strong> atau <strong>Follow-up Lanjutan</strong> dan tersinkron langsung ke <a href="<?= site_url('crm?pmb_period=all&event_id=' . urlencode((string) ($event['db_id'] ?? ''))) ?>" style="color:#2563eb; font-weight:700; text-decoration:underline;">CRM Workspace</a>.
                 </p>
             </div>
             <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
@@ -397,7 +397,7 @@
 
                 <div style="margin-top:14px; padding-top:14px; border-top:1px dashed #cbd5e1; display:flex; flex-wrap:wrap; gap:8px; justify-content:space-between; align-items:center;">
                     <span style="font-size:12px; color:#475569;">Data langsung masuk ke CRM:</span>
-                    <a class="ghost-button compact-button" href="<?= site_url('crm?event_id=' . urlencode((string) ($event['db_id'] ?? ''))) ?>" style="background:#ffffff;">
+                    <a class="ghost-button compact-button" href="<?= site_url('crm?pmb_period=all&event_id=' . urlencode((string) ($event['db_id'] ?? ''))) ?>" style="background:#ffffff;">
                         Buka CRM Workspace Event →
                     </a>
                 </div>
@@ -507,10 +507,10 @@
                     <a class="ghost-button compact-button" href="<?= site_url('events/' . $event['id'] . '/questionnaire/export') ?>">
                         ⬇ Download Excel Responden (.XLSX)
                     </a>
-                    <a class="primary-button compact-button" href="<?= site_url('crm?event_id=' . urlencode((string) ($event['db_id'] ?? '')) . '&prospect_priority=priority') ?>" style="background:linear-gradient(135deg, #d97706, #b45309); border-color:#b45309;">
+                    <a class="primary-button compact-button" href="<?= site_url('crm?pmb_period=all&event_id=' . urlencode((string) ($event['db_id'] ?? '')) . '&prospect_priority=priority') ?>" style="background:linear-gradient(135deg, #d97706, #b45309); border-color:#b45309;">
                         ⭐ Chat Prospek Prioritas di CRM →
                     </a>
-                    <a class="ghost-button compact-button" href="<?= site_url('crm?event_id=' . urlencode((string) ($event['db_id'] ?? ''))) ?>">
+                    <a class="ghost-button compact-button" href="<?= site_url('crm?pmb_period=all&event_id=' . urlencode((string) ($event['db_id'] ?? ''))) ?>">
                         Buka CRM Workspace →
                     </a>
                 </div>
@@ -850,7 +850,7 @@
         <span class="eyebrow">PIC</span>
         <h2><?= esc($event['created_by']) ?></h2>
         <p>Kreator event dapat melihat status approval, memperbarui dokumen, dan mengisi laporan pasca event.</p>
-        <a class="ghost-button full" href="<?= site_url('crm?event_id=' . urlencode((string) ($event['db_id'] ?? ''))) ?>">Lihat Data CRM Event</a>
+        <a class="ghost-button full" href="<?= site_url('crm?pmb_period=all&event_id=' . urlencode((string) ($event['db_id'] ?? ''))) ?>">Lihat Data CRM Event</a>
         <?php if (($googleCalendar['connected'] ?? false) === true): ?>
             <p>Google Calendar terhubung. Event baru akan otomatis disinkronkan saat dibuat.</p>
         <?php else: ?>

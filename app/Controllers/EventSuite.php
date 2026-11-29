@@ -1532,6 +1532,7 @@ class EventSuite extends BaseController
             }
         }
 
+        $activeCrmPmbPeriod = \App\Models\SystemSettingModel::getSetting('crm_default_pmb_period', 'September 2025 - September 2026');
         $batchModel = new CrmUploadBatchModel();
         $batchId = (int) ($questionnaire['crm_batch_id'] ?? 0);
         $batch = $batchId > 0 ? $batchModel->find($batchId) : null;
@@ -1546,6 +1547,7 @@ class EventSuite extends BaseController
                     'batch_code' => $batchCode,
                     'file_name' => 'Kuesioner QR: ' . mb_substr((string) $event['title'], 0, 180),
                     'event_id' => (int) $event['id'],
+                    'pmb_period' => $activeCrmPmbPeriod,
                     'total_rows' => 0,
                     'uploaded_by' => null,
                     'uploaded_at' => date('Y-m-d H:i:s'),
@@ -1555,6 +1557,8 @@ class EventSuite extends BaseController
             (new EventQuestionnaireModel())->update((int) $questionnaire['id'], [
                 'crm_batch_id' => $batchId,
             ]);
+        } elseif (trim((string) ($batch['pmb_period'] ?? '')) === '') {
+            $batchModel->update($batchId, ['pmb_period' => $activeCrmPmbPeriod]);
         }
 
         $prospectStatus = $this->evaluateQuestionnaireProspectStatus($savedAnswers, $participantStatus, $studentClass ?? '');
@@ -1578,6 +1582,7 @@ class EventSuite extends BaseController
         if ($existingLead) {
             $crmLeadId = (int) $existingLead['id'];
             $leadModel->update($crmLeadId, [
+                'pmb_period' => $activeCrmPmbPeriod,
                 'student_name' => mb_substr($studentName, 0, 160),
                 'email' => mb_substr($email, 0, 160),
                 'participant_status' => mb_substr($participantStatus, 0, 60),
@@ -1591,6 +1596,7 @@ class EventSuite extends BaseController
             $crmLeadId = (int) $leadModel->insert([
                 'batch_id' => $batchId > 0 ? $batchId : null,
                 'event_id' => (int) $event['id'],
+                'pmb_period' => $activeCrmPmbPeriod,
                 'student_name' => mb_substr($studentName, 0, 160),
                 'email' => mb_substr($email, 0, 160),
                 'participant_status' => mb_substr($participantStatus, 0, 60),
