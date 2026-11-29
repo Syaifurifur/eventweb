@@ -1341,12 +1341,16 @@ $totalCampusesCount = count($dmerCampusesData);
                 <span>Menampilkan Kategori: <strong id="aiActiveFilterLabel" class="font-extrabold text-teal-900 dark:text-teal-100">-</strong> (<span id="aiActiveFilterCount" class="font-bold">0</span> sekolah)</span>
             </div>
             <button type="button" id="btnResetAiFilter" class="px-2.5 py-1 rounded-lg text-xs font-bold text-teal-800 dark:text-teal-200 bg-teal-100/80 dark:bg-teal-900/60 hover:bg-teal-200 dark:hover:bg-teal-800/80 transition-colors flex items-center gap-1">
-                <span>✕ Reset Filter</span>
+                <span>✕ Tutup Daftar</span>
             </button>
         </div>
 
+        <div id="aiSelectCategoryHint" class="text-center py-2 text-[11px] text-slate-400">
+            Pilih salah satu kartu kategori di atas untuk menampilkan daftar sekolah.
+        </div>
+
         <!-- Rekomendasi Prioritas AI Card List -->
-        <div class="space-y-3">
+        <div id="aiSchoolListSection" class="hidden space-y-3">
             <div class="flex items-center justify-between">
                 <span class="text-xs font-bold uppercase tracking-wider text-slate-500">
                     Prioritas Rekomendasi Aksi Markom:
@@ -2959,6 +2963,11 @@ function filterAiDashboardGrid(catKey) {
         }
     });
 
+    const listSection = document.getElementById('aiSchoolListSection');
+    const selectHint = document.getElementById('aiSelectCategoryHint');
+    if (listSection) listSection.classList.remove('hidden');
+    if (selectHint) selectHint.classList.add('hidden');
+
     const banner = document.getElementById('aiActiveFilterBanner');
     const label = document.getElementById('aiActiveFilterLabel');
     const countEl = document.getElementById('aiActiveFilterCount');
@@ -2976,15 +2985,10 @@ function filterAiDashboardGrid(catKey) {
     });
 
     if (banner && label && countEl) {
-        if (catKey === 'total') {
-            banner.classList.add('hidden');
-            banner.classList.remove('flex');
-        } else {
-            label.textContent = def.title;
-            countEl.textContent = visibleCount;
-            banner.classList.remove('hidden');
-            banner.classList.add('flex');
-        }
+        label.textContent = def.title;
+        countEl.textContent = visibleCount;
+        banner.classList.remove('hidden');
+        banner.classList.add('flex');
     }
 
     const emptyMsg = document.getElementById('aiEmptyFilterMessage');
@@ -3007,6 +3011,11 @@ function resetAiDashboardFilter() {
         banner.classList.remove('flex');
     }
 
+    const listSection = document.getElementById('aiSchoolListSection');
+    const selectHint = document.getElementById('aiSelectCategoryHint');
+    if (listSection) listSection.classList.add('hidden');
+    if (selectHint) selectHint.classList.remove('hidden');
+
     document.querySelectorAll('#aiSchoolCardsGrid .ai-school-card').forEach(card => {
         card.classList.remove('hidden');
     });
@@ -3017,12 +3026,15 @@ function resetAiDashboardFilter() {
 
 // Bind clicks on Metric Boxes & Cards & Dialog Backdrop
 document.addEventListener('DOMContentLoaded', () => {
-    // Metric Boxes Click -> Open Category Modal
+    // Metric Boxes Click -> Toggle/Filter School List Inline
     document.querySelectorAll('.ai-metric-box').forEach(box => {
         box.addEventListener('click', () => {
             const filterKey = box.dataset.aiFilter;
-            if (filterKey) {
-                openAiCategoryModal(filterKey);
+            if (!filterKey) return;
+            if (currentAiFilterKey === filterKey) {
+                resetAiDashboardFilter();
+            } else {
+                filterAiDashboardGrid(filterKey);
             }
         });
     });
