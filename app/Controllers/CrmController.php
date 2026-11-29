@@ -145,7 +145,7 @@ class CrmController extends BaseController
         }
         $selectedPmbPeriod = trim((string) ($this->request->getGet('pmb_period') ?? ''));
         if ($selectedPmbPeriod === '') {
-            $selectedPmbPeriod = $defaultPmbPeriod;
+            $selectedPmbPeriod = ((int) $this->request->getGet('event_id')) > 0 ? 'all' : $defaultPmbPeriod;
         }
 
         // Calculate lead counts per PMB cluster taking account user/campus scope
@@ -179,7 +179,7 @@ class CrmController extends BaseController
             ->join('crm_upload_batches', 'crm_upload_batches.id = crm_leads.batch_id', 'left')
             ->join('events', 'events.id = crm_leads.event_id', 'left')
             ->join('campuses', 'campuses.id = events.campus_id', 'left')
-            ->orderBy('crm_leads.id', 'ASC');
+            ->orderBy('crm_leads.id', 'DESC');
 
         if (! $isAdmin) {
             $builder->where('crm_leads.agent_id', $currentUserId);
@@ -1042,7 +1042,9 @@ class CrmController extends BaseController
     {
         $pmbPeriod = trim((string) $this->request->getGet('pmb_period'));
         if ($pmbPeriod === '') {
-            $pmbPeriod = \App\Models\SystemSettingModel::getSetting('crm_default_pmb_period', 'September 2025 - September 2026');
+            $pmbPeriod = ((int) $this->request->getGet('event_id')) > 0
+                ? 'all'
+                : \App\Models\SystemSettingModel::getSetting('crm_default_pmb_period', 'September 2025 - September 2026');
         }
         if ($pmbPeriod !== 'all') {
             if ($pmbPeriod === 'September 2025 - September 2026') {
@@ -2926,7 +2928,7 @@ class CrmController extends BaseController
             ->join('crm_upload_batches', 'crm_upload_batches.id = crm_leads.batch_id', 'left')
             ->join('events', 'events.id = crm_leads.event_id', 'left')
             ->join('campuses', 'campuses.id = events.campus_id', 'left')
-            ->orderBy('crm_leads.id', 'ASC');
+            ->orderBy('crm_leads.id', 'DESC');
 
         if (! $isAdmin) {
             $builder->where('crm_leads.agent_id', $currentUserId);
