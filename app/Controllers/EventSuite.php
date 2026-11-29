@@ -4508,6 +4508,142 @@ class EventSuite extends BaseController
         // Content Pages
         $html .= '<div class="doc-body-page" style="padding:20px 24px; font-size:13px; line-height:1.7; color:#1e293b;">';
 
+        if (! $isProposal) {
+            $eventTime = htmlspecialchars((string) ($event['time'] ?? '08.00 – 15.00 WIB'));
+            $html .= '<div style="margin-bottom:22px;">';
+            $html .= '  <h3 style="font-size:15px; font-weight:700; color:#1e3a8a; border-bottom:1.5px solid #2563eb; padding-bottom:4px; margin-bottom:10px;">KATA PENGANTAR</h3>';
+            $html .= '  <p style="text-align:justify; margin:0;">Puji syukur kami panjatkan ke hadirat Tuhan Yang Maha Esa atas terselenggaranya kegiatan <strong>' . $eventTitle . '</strong> di ' . $location . ' dengan lancar dan tertib. Laporan kegiatan ini kami susun sebagai bentuk pertanggungjawaban pelaksanaan program serta bahan evaluasi untuk peningkatan kualitas kegiatan berikutnya di lingkungan ' . $campus . '.</p>';
+            $html .= '</div>';
+
+            $html .= '<h2 style="font-size:16px; font-weight:800; color:#0f172a; margin:16px 0 12px;">BAB I PENDAHULUAN</h2>';
+
+            if ($shouldInclude('latar_belakang')) {
+                $html .= '<div style="margin-bottom:20px;">';
+                $html .= '  <h3 style="font-size:14.5px; font-weight:700; color:#1e3a8a; border-bottom:1.5px solid #2563eb; padding-bottom:4px; margin-bottom:10px;">1.1 Latar Belakang</h3>';
+                $html .= '  <p style="text-align:justify; margin:0 0 8px;">Perkembangan teknologi informasi dan digitalisasi menuntut lembaga pendidikan serta generasi muda untuk terus beradaptasi dengan kompetensi abad ke-21. Transformasi ini mendorong perguruan tinggi berperan aktif memperluas literasi digital sekaligus memperkenalkan peluang pendidikan tinggi yang relevan bagi masyarakat dan sekolah mitra.</p>';
+                $html .= '  <p style="text-align:justify; margin:0 0 8px;">Di lapangan, masih banyak calon peserta didik maupun mitra sekolah yang membutuhkan pendampingan teknis, pemaparan terstruktur, serta informasi langsung mengenai jalur studi lanjut dan beasiswa. Tanpa jembatan komunikasi yang efektif, potensi siswa sering kali belum terarah secara optimal sesuai minat dan kebutuhan industri.</p>';
+                $html .= '  <p style="text-align:justify; margin:0 0 8px;">Sebagai solusi atas kebutuhan tersebut, kegiatan <strong>' . $eventTitle . '</strong> dirancang untuk menghadirkan pemaparan materi interaktif, diskusi aplikatif, serta sesi konsultasi langsung mengenai program pengembangan diri dan kuliah di Universitas Bina Sarana Informatika (UBSI).</p>';
+                $html .= '  <p style="text-align:justify; margin:0 0 8px;">Melalui peran aktif tim pelaksana dan ' . $campus . ', kegiatan ini telah direalisasikan pada ' . $dateLabel . ' bertempat di ' . $location . ' sebagai wujud kontribusi nyata tridarma perguruan tinggi dan penguatan jejaring kemitraan sekolah.</p>';
+                $html .= '  <p style="text-align:justify; margin:0;">Kami berharap laporan pelaksanaan ini dapat menjadi dokumentasi resmi, referensi pengukuran capaian KPI Markom, serta pijakan perbaikan berkelanjutan bagi program kemitraan UBSI di masa mendatang.</p>';
+                $html .= '</div>';
+            }
+
+            if ($shouldInclude('tujuan')) {
+                $html .= '<div style="margin-bottom:20px;">';
+                $html .= '  <h3 style="font-size:14.5px; font-weight:700; color:#1e3a8a; border-bottom:1.5px solid #2563eb; padding-bottom:4px; margin-bottom:10px;">1.2 Tujuan Kegiatan</h3>';
+                $html .= '  <ul style="margin:0; padding-left:22px;">';
+                $html .= '    <li style="margin-bottom:5px;">Menyampaikan informasi serta mewujudkan capaian utama: ' . $goalsText . '</li>';
+                $html .= '    <li style="margin-bottom:5px;">Meningkatkan pemahaman ' . $targetText . ' terhadap materi dan tema kegiatan yang dibawakan.</li>';
+                $html .= '    <li style="margin-bottom:5px;">Memberikan pengalaman praktik serta wawasan karier dan teknologi terkini di dunia industri.</li>';
+                $html .= '    <li style="margin-bottom:5px;">Memperkuat hubungan kemitraan strategis antara ' . $campus . ' dengan ' . $location . '.</li>';
+                $html .= '    <li style="margin-bottom:5px;">Menghimpun data minat peserta dan prospek calon mahasiswa baru secara terstruktur ke CRM Workspace.</li>';
+                $html .= '  </ul>';
+                $html .= '</div>';
+            }
+
+            if ($shouldInclude('manfaat')) {
+                $html .= '<div style="margin-bottom:20px;">';
+                $html .= '  <h3 style="font-size:14.5px; font-weight:700; color:#1e3a8a; border-bottom:1.5px solid #2563eb; padding-bottom:4px; margin-bottom:10px;">1.3 Manfaat Kegiatan</h3>';
+                $html .= '  <ul style="margin:0; padding-left:22px;">';
+                $html .= '    <li style="margin-bottom:5px;">Peserta memperoleh pengetahuan praktis dan keterampilan baru yang relevan dengan tema kegiatan.</li>';
+                $html .= '    <li style="margin-bottom:5px;">Peserta mendapatkan kejelasan informasi mengenai program studi, prospek lulusan, dan program beasiswa UBSI.</li>';
+                $html .= '    <li style="margin-bottom:5px;">Peserta termotivasi untuk merencanakan studi lanjut secara matang sesuai minat dan bakatnya.</li>';
+                $html .= '    <li style="margin-bottom:5px;">Sekolah atau instansi mitra memperoleh dukungan program edukasi dan pendampingan bagi peserta didik.</li>';
+                $html .= '    <li style="margin-bottom:5px;">Kampus memperluas jangkauan promosi serta mempererat sinergi berkelanjutan bersama mitra pendidikan.</li>';
+                $html .= '  </ul>';
+                $html .= '</div>';
+            }
+
+            if ($shouldInclude('indikator')) {
+                $html .= '<div style="margin-bottom:20px;">';
+                $html .= '  <h3 style="font-size:14.5px; font-weight:700; color:#1e3a8a; border-bottom:1.5px solid #2563eb; padding-bottom:4px; margin-bottom:10px;">1.4 Indikator Keberhasilan</h3>';
+                $html .= '  <ul style="margin:0; padding-left:22px;">';
+                $html .= '    <li style="margin-bottom:6px;"><strong>Indikator A (Pemahaman &amp; Keterampilan):</strong> Peserta memahami materi dan mampu mengikuti sesi praktik/diskusi sesuai topik kegiatan, yang diukur melalui pengisian kuesioner atau evaluasi pascakegiatan.</li>';
+                $html .= '    <li style="margin-bottom:6px;"><strong>Indikator B (Kepuasan Peserta):</strong> Minimal 85% peserta memberikan penilaian kategori &ldquo;Baik&rdquo; atau &ldquo;Sangat Baik&rdquo; terhadap penyampaian materi, fasilitator, dan kelancaran pelaksanaan acara.</li>';
+                $html .= '  </ul>';
+                $html .= '</div>';
+            }
+
+            $html .= '<h2 style="font-size:16px; font-weight:800; color:#0f172a; margin:18px 0 12px;">BAB II PELAKSANAAN KEGIATAN</h2>';
+            $html .= '<table style="width:100%; border-collapse:collapse; font-size:12px; margin-bottom:16px;">';
+            $html .= '  <tbody>';
+            $html .= '    <tr><td style="border:1px solid #cbd5e1; padding:6px 8px; width:170px; font-weight:700; background:#f8fafc;">Tema / Judul Kegiatan</td><td style="border:1px solid #cbd5e1; padding:6px 8px;">' . $eventTitle . '</td></tr>';
+            $html .= '    <tr><td style="border:1px solid #cbd5e1; padding:6px 8px; font-weight:700; background:#f8fafc;">Hari / Tanggal</td><td style="border:1px solid #cbd5e1; padding:6px 8px;">' . $dateLabel . '</td></tr>';
+            $html .= '    <tr><td style="border:1px solid #cbd5e1; padding:6px 8px; font-weight:700; background:#f8fafc;">Tempat</td><td style="border:1px solid #cbd5e1; padding:6px 8px;">' . $location . '</td></tr>';
+            $html .= '    <tr><td style="border:1px solid #cbd5e1; padding:6px 8px; font-weight:700; background:#f8fafc;">Waktu</td><td style="border:1px solid #cbd5e1; padding:6px 8px;">' . $eventTime . '</td></tr>';
+            $html .= '    <tr><td style="border:1px solid #cbd5e1; padding:6px 8px; font-weight:700; background:#f8fafc;">Peserta</td><td style="border:1px solid #cbd5e1; padding:6px 8px;">' . $targetText . '</td></tr>';
+            $html .= '    <tr><td style="border:1px solid #cbd5e1; padding:6px 8px; font-weight:700; background:#f8fafc;">Ketua Pelaksana / PIC</td><td style="border:1px solid #cbd5e1; padding:6px 8px;">' . $picName . '</td></tr>';
+            $html .= '  </tbody>';
+            $html .= '</table>';
+
+            if ($shouldInclude('proses_pelaksanaan')) {
+                $html .= '<div style="margin-bottom:20px;">';
+                $html .= '  <h3 style="font-size:14.5px; font-weight:700; color:#1e3a8a; border-bottom:1.5px solid #2563eb; padding-bottom:4px; margin-bottom:10px;">2.1 Proses Pelaksanaan Kegiatan</h3>';
+                $html .= '  <p style="text-align:justify; margin:0 0 8px;">Kegiatan <strong>' . $eventTitle . '</strong> telah dilaksanakan pada tanggal ' . $dateLabel . ' pukul ' . $eventTime . ' bertempat di ' . $location . '. Rangkaian acara diawali dengan registrasi peserta dan pembukaan resmi, dilanjutkan penyampaian materi oleh narasumber serta sesi praktik dan diskusi tanya jawab yang diikuti secara antusias oleh ' . $targetText . '. Di akhir sesi, panitia melakukan dokumentasi foto/video serta evaluasi melalui pengisian kuesioner peserta untuk mengukur pemahaman dan kepuasan acara.</p>';
+                if ($customBriefText !== '') {
+                    $html .= '  <p style="margin:0; font-style:italic; background:#eff6ff; padding:8px 12px; border-radius:6px; border-left:3px solid #2563eb;">Catatan Pelaksanaan / Evaluasi: ' . $customBriefText . '</p>';
+                }
+                $html .= '</div>';
+            }
+
+            if ($shouldInclude('evaluasi')) {
+                $html .= '<div style="margin-bottom:20px;">';
+                $html .= '  <h3 style="font-size:14.5px; font-weight:700; color:#1e3a8a; border-bottom:1.5px solid #2563eb; padding-bottom:4px; margin-bottom:10px;">2.2 Evaluasi dan Saran</h3>';
+                $html .= '  <ul style="margin:0; padding-left:22px;">';
+                $html .= '    <li style="margin-bottom:5px;">Koordinasi teknis perlengkapan dan jadwal registrasi peserta telah berjalan baik dan perlu dipertahankan ketepatan waktunya pada event berikutnya.</li>';
+                $html .= '    <li style="margin-bottom:5px;">Alokasi waktu sesi tanya jawab serta pendampingan praktik dapat diperpanjang agar interaksi peserta semakin mendalam.</li>';
+                $html .= '    <li style="margin-bottom:5px;">Tindak lanjut hasil kuesioner peserta di CRM Workspace perlu segera dihubungi oleh tim admisi untuk memaksimalkan konversi pendaftar baru.</li>';
+                $html .= '  </ul>';
+                $html .= '</div>';
+            }
+
+            if ($shouldInclude('press_release')) {
+                $html .= '<h2 style="font-size:16px; font-weight:800; color:#0f172a; margin:18px 0 10px;">BAB III PRESS RELEASE</h2>';
+                $html .= '<div style="margin-bottom:20px;">';
+                $html .= '  <p style="text-align:justify; margin:0 0 8px;"><strong>' . $campus . ' Sukses Gelar ' . $eventTitle . ' Bersama ' . $location . '</strong></p>';
+                $html .= '  <p style="text-align:justify; margin:0 0 8px;">Universitas Bina Sarana Informatika (' . $campus . ') sukses menyelenggarakan kegiatan <strong>' . $eventTitle . '</strong> yang berlangsung pada ' . $dateLabel . ' di ' . $location . '. Kegiatan ini dihadiri oleh ' . $targetText . ' dengan antusiasme tinggi sepanjang sesi pemaparan materi dan diskusi interaktif.</p>';
+                $html .= '  <p style="text-align:justify; margin:0 0 8px;">Melalui program ini, tim narasumber dan pelaksana UBSI membagikan wawasan praktis sekaligus memperkenalkan berbagai peluang pengembangan karier, program studi unggulan, dan fasilitas beasiswa kuliah. Peserta juga berkesempatan berkonsultasi langsung terkait perencanaan studi lanjut.</p>';
+                $html .= '  <p style="text-align:justify; margin:0;">Penyelenggaraan kegiatan ini diharapkan semakin mempererat sinergi antara ' . $campus . ' dan mitra pendidikan dalam menyiapkan generasi muda yang adaptif, kreatif, dan siap bersaing di era digital.</p>';
+                $html .= '</div>';
+            }
+
+            if ($shouldInclude('penutup')) {
+                $html .= '<h2 style="font-size:16px; font-weight:800; color:#0f172a; margin:18px 0 10px;">BAB IV PENUTUP &amp; PENGESAHAN</h2>';
+                $html .= '<div style="margin-bottom:20px;">';
+                $html .= '  <p style="text-align:justify; margin:0 0 22px;">Demikian laporan pelaksanaan kegiatan <strong>' . $eventTitle . '</strong> ini kami susun dengan sebenar-benarnya sebagai bentuk pertanggungjawaban kegiatan serta bahan evaluasi ke depan. Atas dukungan pimpinan, pihak mitra, dan seluruh panitia yang terlibat, kami ucapkan terima kasih.</p>';
+                $html .= '  <div style="display:flex; justify-content:space-between; margin-top:24px; font-size:12px; text-align:center;">';
+                $html .= '    <div style="width:210px;">';
+                $html .= '      <div>Mengetahui,</div>';
+                $html .= '      <div style="font-weight:700;">Kepala Kampus UBSI</div>';
+                $html .= '      <div style="height:60px;"></div>';
+                $html .= '      <div style="font-weight:700; text-decoration:underline;">(............................................)</div>';
+                $html .= '    </div>';
+                $html .= '    <div style="width:210px;">';
+                $html .= '      <div>' . $dateLabel . '</div>';
+                $html .= '      <div style="font-weight:700;">Ketua Pelaksana / PIC</div>';
+                $html .= '      <div style="height:60px;"></div>';
+                $html .= '      <div style="font-weight:700; text-decoration:underline;">' . $picName . '</div>';
+                $html .= '    </div>';
+                $html .= '  </div>';
+                $html .= '</div>';
+            }
+
+            if ($shouldInclude('lampiran')) {
+                $html .= '<div style="margin-bottom:20px; padding:12px 14px; border:1px dashed #94a3b8; border-radius:8px; background:#f8fafc;">';
+                $html .= '  <h3 style="font-size:14.5px; font-weight:700; color:#1e3a8a; margin:0 0 8px;">LAMPIRAN (DIISI MANUAL)</h3>';
+                $html .= '  <ul style="margin:0; padding-left:20px;">';
+                $html .= '    <li>[Sisipkan Foto Dokumentasi Kegiatan]</li>';
+                $html .= '    <li>[Sisipkan Tabel Penggunaan Dana / Realisasi Anggaran]</li>';
+                $html .= '    <li>[Sisipkan Daftar Registrasi &amp; Absensi Peserta]</li>';
+                $html .= '  </ul>';
+                $html .= '</div>';
+            }
+
+            $html .= '</div>'; // close doc-body-page
+
+            return $html;
+        }
+
         if ($shouldInclude('latar_belakang')) {
             $html .= '<div style="margin-bottom:24px;">';
             $html .= '  <h3 style="font-size:15px; font-weight:700; color:#1e3a8a; border-bottom:1.5px solid #2563eb; padding-bottom:4px; margin-bottom:10px;">A. LATAR BELAKANG</h3>';

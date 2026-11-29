@@ -30,10 +30,15 @@ class GeminiDocumentService
             throw new RuntimeException('GEMINI_API_KEY belum diisi di file .env.');
         }
 
+        $isReport = strtolower(trim($documentType)) === 'report';
+        $systemText = $isReport
+            ? 'Anda adalah penulis Laporan Kegiatan resmi universitas dalam bahasa Indonesia formal dan baku menggunakan sudut pandang "kami". Tulislah LAPORAN PELAKSANAAN KEGIATAN (bukan proposal rencana) yang selalu mematuhi panduan dan struktur template laporan yang diunggah pengguna.'
+            : 'Anda adalah seorang Event Planner Profesional dan Proposal Writer Universitas yang selalu mematuhi struktur template dokumen yang diunggah pengguna.';
+
         $payload = [
             'system_instruction' => [
                 'parts' => [
-                    ['text' => 'Anda adalah seorang Event Planner Profesional dan Proposal Writer Universitas yang selalu mematuhi struktur template dokumen yang diunggah pengguna.'],
+                    ['text' => $systemText],
                 ],
             ],
             'contents' => [
@@ -60,7 +65,8 @@ class GeminiDocumentService
                 'x-goog-api-key: ' . $this->config->apiKey,
             ],
             CURLOPT_POSTFIELDS => json_encode($payload),
-            CURLOPT_TIMEOUT => $this->config->timeout,
+            CURLOPT_CONNECTTIMEOUT => 5,
+            CURLOPT_TIMEOUT => min(25, max(10, (int) ($this->config->timeout ?? 20))),
         ]);
 
         $body = curl_exec($ch);
