@@ -35,20 +35,34 @@ $eventPicPhone = (string) ($event['pic_phone'] ?? '0812-3456-7890');
 $defaultGoals = 'Menjelaskan program PMB, Beasiswa Jalur Undangan (BJU), dan memperkenalkan kampus UBSI kepada siswa kelas XII.';
 $defaultTarget = 'Siswa kelas XII, guru BK, dan perwakilan sekolah.';
 
-$allSections = [
-    'latar_belakang' => ['label' => 'Latar Belakang Kegiatan', 'checked' => true],
-    'tujuan' => ['label' => 'Tujuan Kegiatan', 'checked' => true],
-    'manfaat' => ['label' => 'Manfaat Kegiatan', 'checked' => true],
-    'sasaran' => ['label' => 'Sasaran Peserta', 'checked' => true],
-    'konsep' => ['label' => 'Konsep Kegiatan', 'checked' => true],
-    'panitia' => ['label' => 'Susunan Panitia', 'checked' => true],
-    'rundown' => ['label' => 'Rundown Kegiatan', 'checked' => true],
-    'indikator' => ['label' => 'Indikator Keberhasilan', 'checked' => true],
-    'rab' => ['label' => 'Rencana Anggaran Biaya (RAB)', 'checked' => true],
-    'penutup' => ['label' => 'Penutup', 'checked' => true],
-    'lampiran' => ['label' => 'Lampiran (opsional)', 'checked' => false],
-    'saran' => ['label' => 'Saran (opsional)', 'checked' => false],
-];
+if ($selectedDocType === 'report') {
+    $allSections = [
+        'latar_belakang' => ['label' => 'Latar Belakang (5 Paragraf · {{LATAR_BELAKANG_1..5}})', 'checked' => true],
+        'tujuan' => ['label' => 'Tujuan Kegiatan (5 Poin · {{TUJUAN_1..5}})', 'checked' => true],
+        'manfaat' => ['label' => 'Manfaat Kegiatan (5 Poin · {{MANFAAT_1..5}})', 'checked' => true],
+        'indikator' => ['label' => 'Indikator Keberhasilan A & B ({{INDIKATOR_A}}, {{INDIKATOR_B}})', 'checked' => true],
+        'proses_pelaksanaan' => ['label' => 'Proses Pelaksanaan ({{PROSES_PELAKSANAAN}})', 'checked' => true],
+        'evaluasi' => ['label' => 'Evaluasi & Saran (1–3 Poin · {{EVALUASI_1..3}})', 'checked' => true],
+        'press_release' => ['label' => 'Press Release (3–5 Paragraf · {{PRESS_RELEASE}})', 'checked' => true],
+        'penutup' => ['label' => 'Penutup & Pengesahan', 'checked' => true],
+        'lampiran' => ['label' => 'Lampiran Manual ([Sisipkan ...] Foto, Dana, Daftar Hadir)', 'checked' => false],
+    ];
+} else {
+    $allSections = [
+        'latar_belakang' => ['label' => 'Latar Belakang Kegiatan', 'checked' => true],
+        'tujuan' => ['label' => 'Tujuan Kegiatan', 'checked' => true],
+        'manfaat' => ['label' => 'Manfaat Kegiatan', 'checked' => true],
+        'sasaran' => ['label' => 'Sasaran Peserta', 'checked' => true],
+        'konsep' => ['label' => 'Konsep Kegiatan', 'checked' => true],
+        'panitia' => ['label' => 'Susunan Panitia', 'checked' => true],
+        'rundown' => ['label' => 'Rundown Kegiatan', 'checked' => true],
+        'indikator' => ['label' => 'Indikator Keberhasilan', 'checked' => true],
+        'rab' => ['label' => 'Rencana Anggaran Biaya (RAB)', 'checked' => true],
+        'penutup' => ['label' => 'Penutup', 'checked' => true],
+        'lampiran' => ['label' => 'Lampiran (opsional)', 'checked' => false],
+        'saran' => ['label' => 'Saran (opsional)', 'checked' => false],
+    ];
+}
 ?>
 
 <style>

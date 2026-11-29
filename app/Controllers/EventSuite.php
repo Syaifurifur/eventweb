@@ -3514,14 +3514,14 @@ class EventSuite extends BaseController
     {
         try {
             $model = new DocumentTemplateModel();
-            $hasReport = $model->where('doc_type', 'report')->countAllResults() > 0;
-            if (! $hasReport) {
-                $mdGuide = $this->defaultTemplateMarkdownGuide(
-                    'report',
-                    'TEMPLATE LAPORAN (LPJ) EVENT UBSI',
-                    'Semua',
-                    'Standar resmi Laporan Pertanggungjawaban (LPJ) pelaksanaan kegiatan dan realisasi anggaran kampus UBSI.'
-                );
+            $existingReport = $model->where('doc_type', 'report')->orderBy('id', 'ASC')->first();
+            $mdGuide = $this->defaultTemplateMarkdownGuide(
+                'report',
+                (string) ($existingReport['name'] ?? 'TEMPLATE LAPORAN (LPJ) EVENT UBSI'),
+                'Semua',
+                'Standar resmi Laporan Pertanggungjawaban (LPJ) pelaksanaan kegiatan dan realisasi anggaran kampus UBSI.'
+            );
+            if (! $existingReport) {
                 $model->insert([
                     'name' => 'TEMPLATE LAPORAN (LPJ) EVENT UBSI',
                     'doc_type' => 'report',
@@ -3539,6 +3539,20 @@ class EventSuite extends BaseController
                     'status' => 'active',
                     'created_by' => (int) (session('user.id') ?: 1),
                 ]);
+            } elseif (($existingReport['name'] ?? '') === 'TEMPLATE LAPORAN (LPJ) EVENT UBSI') {
+                $struct = json_decode((string) ($existingReport['structure_json'] ?? ''), true);
+                if (! is_array($struct)) {
+                    $struct = [];
+                }
+                $oldMd = (string) ($struct['md_content'] ?? '');
+                if ($oldMd === '' || (str_contains($oldMd, '## Aturan Pengisian untuk AI') && ! str_contains($oldMd, '{{TEMA_KEGIATAN}}'))) {
+                    $struct['md_name'] = $struct['md_name'] ?? 'panduan_ai_report.md';
+                    $struct['md_content'] = $mdGuide;
+                    $struct['updated_at'] = date('Y-m-d H:i:s');
+                    $model->update((int) $existingReport['id'], [
+                        'structure_json' => json_encode($struct, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
+                    ]);
+                }
             }
         } catch (\Throwable) {
             // Ignore if table not migrated yet
@@ -3600,23 +3614,65 @@ class EventSuite extends BaseController
 
         if ($isReport) {
             return implode("\n", [
-                '# Panduan Instruksi AI (.md) — ' . $name,
+                '# Panduan Pengisian Template Laporan UBSI — ' . $name,
                 '',
-                '- **Jenis Dokumen**: ' . $typeLabel,
-                '- **Kategori Event**: ' . ($category ?: 'Semua Jenis Event'),
-                '- **Deskripsi Template**: ' . ($description ?: 'Standar resmi Laporan Pertanggungjawaban (LPJ) kegiatan kampus UBSI.'),
+                'File template: `Template_Laporan_UBSI.docx`',
+                'Setiap isian ditandai dengan placeholder berbentuk `{{NAMA_FIELD}}`. Placeholder yang sama (mis. `{{TEMA_KEGIATAN}}`) muncul di beberapa tempat dan harus diisi dengan teks yang sama.',
                 '',
-                '## Aturan Pengisian untuk AI',
-                '1. **Halaman Cover & Identitas Kegiatan**: Cantumkan judul kegiatan, tanggal pelaksanaan realisasi, lokasi, kampus pelaksana, dan PIC.',
-                '2. **BAB I Pendahuluan**: Jelaskan latar belakang terlaksananya kegiatan, tujuan yang dicapai, dan sasaran peserta yang hadir.',
-                '3. **BAB II Pelaksanaan & Hasil Kegiatan**:',
-                '   - Uraikan jalannya kegiatan dari pembukaan, sesi materi/inti, tanya jawab, hingga penutupan.',
-                '   - Cantumkan tabel **Rundown Realisasi Acara** (Waktu, Durasi, Agenda, Pengisi/PIC).',
-                '   - Jelaskan **Evaluasi & Indikator Capaian** (tingkat kehadiran peserta, antusiasme, perolehan prospek/leads PMB).',
-                '4. **BAB III Realisasi Anggaran Biaya**:',
-                '   - Buat tabel realisasi penggunaan dana (No, Uraian Pengeluaran, Volume, Satuan, Harga Satuan, Total Rp) beserta Grand Total.',
-                '5. **BAB IV Penutup & Pengesahan**:',
-                '   - Simpulkan hasil kegiatan, saran perbaikan untuk event berikutnya, dan blok tanda tangan **Ketua Pelaksana / PIC** serta **Kepala Kampus UBSI**.',
+                '## Daftar placeholder',
+                '',
+                '### Data singkat (isi dari input pengguna)',
+                '| Placeholder | Isi | Contoh |',
+                '|---|---|---|',
+                '| `{{TEMA_KEGIATAN}}` | Judul/tema kegiatan (muncul di sampul, kata pengantar, Bab II) | Digitalisasi Pembelajaran untuk Mewujudkan Pembelajaran Interaktif dan Inovatif |',
+                '| `{{TANGGAL_KEGIATAN}}` | Tanggal di sampul | 14 Oktober 2026 |',
+                '| `{{TAHUN}}` | Tahun (sampul & footer) | 2026 |',
+                '| `{{HARI}}` | Hari pelaksanaan | Rabu |',
+                '| `{{TANGGAL}}` | Tanggal pelaksanaan | 14 Oktober 2026 |',
+                '| `{{TEMPAT}}` | Lokasi | SMA Adisucipto |',
+                '| `{{WAKTU}}` | Jam pelaksanaan | 08.00 – 15.00 WIB |',
+                '| `{{PESERTA}}` | Deskripsi peserta | siswa dan guru SMA Adisucipto |',
+                '| `{{JUMLAH_PESERTA}}` | Angka saja | 8 |',
+                '| `{{SUPERVISI}}` | Nama + gelar | Ir. Eri Bayu Pratama, M.Kom, IPP |',
+                '| `{{KETUA_PELAKSANA}}` | Nama + gelar | Weiskhy Steven Dharmawan, M.Kom |',
+                '| `{{PEMBICARA_1}}`, `{{PEMBICARA_2}}` | Nama + gelar (tambah/hapus baris bila jumlah pembicara berbeda) | Deni Risdiansyah, M.Kom |',
+                '| `{{TANGGAL_LAPORAN}}` | Tanggal laporan dibuat (setelah "Pontianak,") | 17 Oktober 2026 |',
+                '| `{{NAMA_KEPALA_DICO}}` | Nama penandatangan "Kepala DICO" | Weiskhy Steven Dharmawan, M.Kom |',
+                '',
+                '### Narasi (dibuat AI berdasarkan tema)',
+                '| Placeholder | Isi yang diharapkan |',
+                '|---|---|',
+                '| `{{LATAR_BELAKANG_1}}` … `_5` | 5 paragraf (4–5 kalimat masing-masing): (1) perkembangan teknologi & konteks tema, (2) masalah/tantangan di lapangan, (3) solusi terkait tema, (4) peran DICO + tema kegiatan, (5) harapan untuk peserta |',
+                '| `{{TUJUAN_1}}` … `_5` | 5 poin tujuan, satu kalimat, diawali kata kerja (Meningkatkan, Memberikan, Membantu, ...) |',
+                '| `{{MANFAAT_1}}` … `_5` | 5 poin manfaat bagi peserta, 1 kalimat |',
+                '| `{{INDIKATOR_A}}` | Indikator pemahaman/keterampilan peserta, diukur melalui post-test/kuesioner |',
+                '| `{{INDIKATOR_B}}` | Indikator kepuasan, mis. respons "Baik"/"Sangat Baik" dari minimal 85% peserta |',
+                '| `{{PROSES_PELAKSANAAN}}` | 1 paragraf: tanggal/jam/tempat, sesi materi + pemateri, workshop praktik, diskusi/tanya jawab, dokumentasi & evaluasi |',
+                '| `{{EVALUASI_1}}` … `_3` | Poin evaluasi/saran (hapus baris yang tidak dipakai) |',
+                '| `{{PRESS_RELEASE}}` | Press release 3–5 paragraf (opsional, bisa dibuat AI) |',
+                '',
+                '### Lampiran (diisi manual)',
+                'Teks dalam kurung siku `[Sisipkan ...]` diganti dengan foto dokumentasi, tabel penggunaan dana, dan daftar registrasi peserta.',
+                '',
+                '### Yang tetap (tidak diubah)',
+                'Nama komunitas (DICO), UBSI Kampus Kota Pontianak, Kata Pengantar (kecuali tema), Penutup, nama Kepala Kampus dan Ka. DMER. Tanda tangan dikosongkan; sisakan ruang untuk TTD/stempel.',
+                '',
+                '## Prompt siap pakai',
+                '> Kamu adalah penulis laporan kegiatan resmi. Isi template laporan `Template_Laporan_UBSI.docx` untuk event berikut.',
+                '> **Tema/Judul:** …',
+                '> **Hari/Tanggal:** …',
+                '> **Tempat:** …',
+                '> **Waktu:** …',
+                '> **Peserta:** … (jumlah: …)',
+                '> **Pembicara:** …',
+                '> **Supervisi / Ketua Pelaksana:** …',
+                '> **Tanggal laporan:** …',
+                '> **Catatan evaluasi (opsional):** …',
+                '> Aturan: gunakan bahasa Indonesia formal dan baku, sudut pandang "kami", ikuti panjang dan struktur tiap placeholder pada panduan. Jangan mengarang data angka, nama, atau hasil yang tidak saya berikan; jika kurang, tulis `[ISI MANUAL]`. Pertahankan format dokumen (font, spasi, penomoran) dan ganti semua placeholder `{{...}}`.',
+                '',
+                '## Catatan',
+                '- **Daftar Isi** memakai nomor halaman manual. Setelah terisi, periksa dan sesuaikan nomor halamannya.',
+                '- Awal setiap bab otomatis mulai di halaman baru, sehingga tidak ada halaman kosong meski isi bertambah.',
             ]);
         }
 
