@@ -8183,6 +8183,122 @@ class EventSuite extends BaseController
         ]);
     }
 
+    public function exportUsers()
+    {
+        if (session('user.role') !== 'Admin Sistem') {
+            return redirect()->to(site_url('dashboard'))->with('error', 'Hanya Admin Sistem yang dapat mengunduh data user.');
+        }
+
+        $users = (new UserModel())->withDeleted()->orderBy('name', 'ASC')->findAll();
+        $campuses = (new CampusModel())->orderBy('name', 'ASC')->findAll();
+        $campusNamesById = [];
+        foreach ($campuses as $campus) {
+            $campusNamesById[(int) ($campus['id'] ?? 0)] = (string) ($campus['name'] ?? '');
+        }
+        $accessOptions = $this->accessOptions();
+
+        $rows = [[
+            'No',
+            'Nama',
+            'Username',
+            'Email',
+            'Role',
+            'Kampus Pelaksana',
+            'Status',
+            'Status Arsip',
+            'Akses Utama',
+            'Terakhir Login',
+            'Tanggal Dibuat',
+        ]];
+
+        foreach (array_values($users) as $idx => $user) {
+            $campusId = (int) ($user['campus_id'] ?? 0);
+            $campusName = $campusId > 0 ? ($campusNamesById[$campusId] ?? '-') : '-';
+
+            $decodedAccess = json_decode((string) ($user['access_permissions'] ?? '[]'), true);
+            $accessLabels = is_array($decodedAccess)
+                ? array_values(array_filter(array_map(
+                    static fn (mixed $perm): string => (string) ($accessOptions[(string) $perm] ?? $perm),
+                    $decodedAccess
+                ), static fn (string $label): bool => trim($label) !== ''))
+                : [];
+
+            $rows[] = [
+                (string) ($idx + 1),
+                (string) ($user['name'] ?? '-'),
+                (string) (($user['username'] ?? '') ?: '-'),
+                (string) ($user['email'] ?? '-'),
+                (string) ($user['role'] ?? '-'),
+                $campusName,
+                (string) ($user['status'] ?? '-'),
+                ! empty($user['deleted_at']) ? 'Terhapus' : 'Aktif',
+                $accessLabels !== [] ? implode(', ', $accessLabels) : '-',
+                ! empty($user['last_login_at']) ? (string) $user['last_login_at'] : '-',
+                ! empty($user['created_at']) ? (string) $user['created_at'] : '-',
+            ];
+        }
+
+        $filename = 'daftar-user-eventhub-' . date('Ymd-His') . '.xlsx';
+
+        return $this->response
+            ->setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+            ->setHeader('Content-Disposition', 'attachment; filename="' . $filename . '"')
+            ->setBody($this->xlsxFromRows($rows, 'Daftar User'));
+    }
+
+    public function exportCrmUsers()
+    {
+        if (session('user.role') !== 'Admin Sistem') {
+            return redirect()->to(site_url('dashboard'))->with('error', 'Hanya Admin Sistem yang dapat mengunduh data akun CRM.');
+        }
+
+        $crmUsers = (new CrmUserModel())
+            ->select('crm_users.*, campuses.name AS campus_name, registrars.name AS registered_by_name')
+            ->join('campuses', 'campuses.id = crm_users.campus_id', 'left')
+            ->join('users AS registrars', 'registrars.id = crm_users.registered_by', 'left')
+            ->withDeleted()
+            ->orderBy('crm_users.status', 'DESC')
+            ->orderBy('campuses.name', 'ASC')
+            ->orderBy('crm_users.role', 'ASC')
+            ->orderBy('crm_users.full_name', 'ASC')
+            ->findAll();
+
+        $rows = [[
+            'No',
+            'Nama Lengkap',
+            'Username',
+            'Role CRM',
+            'Kampus Agent',
+            'Status',
+            'Status Arsip',
+            'Didaftarkan Oleh',
+            'Terakhir Login',
+            'Tanggal Dibuat',
+        ]];
+
+        foreach (array_values($crmUsers) as $idx => $crmUser) {
+            $rows[] = [
+                (string) ($idx + 1),
+                (string) ($crmUser['full_name'] ?? '-'),
+                (string) ($crmUser['username'] ?? '-'),
+                (string) ($crmUser['role'] ?? '-'),
+                (string) (($crmUser['campus_name'] ?? '') ?: 'Tanpa kampus'),
+                (string) ($crmUser['status'] ?? '-'),
+                ! empty($crmUser['deleted_at']) ? 'Terhapus' : 'Aktif',
+                (string) (($crmUser['registered_by_name'] ?? '') ?: 'Admin Sistem'),
+                ! empty($crmUser['last_login_at']) ? (string) $crmUser['last_login_at'] : '-',
+                ! empty($crmUser['created_at']) ? (string) $crmUser['created_at'] : '-',
+            ];
+        }
+
+        $filename = 'daftar-user-crm-' . date('Ymd-His') . '.xlsx';
+
+        return $this->response
+            ->setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+            ->setHeader('Content-Disposition', 'attachment; filename="' . $filename . '"')
+            ->setBody($this->xlsxFromRows($rows, 'Akun CRM Agent'));
+    }
+
     public function impersonateUser($id)
     {
         $currentRole = (string) session('user.role');

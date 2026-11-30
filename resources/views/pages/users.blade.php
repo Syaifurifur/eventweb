@@ -33,6 +33,7 @@ $reviewCrmUsers = array_values(array_filter($crmUsers, static fn (array $user): 
         <h2>Manajemen user</h2>
     </div>
     <div class="toolbar-summary">
+        <a class="primary-button compact-button" href="<?= site_url('users/export') ?>">&#128229; Download Excel User</a>
         <span class="status status-aktif"><?= esc((string) $activeUsers) ?> aktif</span>
         <span class="status status-review"><?= esc((string) count($reviewUsers)) ?> pendaftar baru</span>
         <span class="status status-review"><?= esc((string) count($reviewCrmUsers)) ?> review CRM</span>
@@ -458,7 +459,10 @@ $reviewCrmUsers = array_values(array_filter($crmUsers, static fn (array $user): 
             <span class="eyebrow">CRM</span>
             <h2>Akun CRM Agent</h2>
         </div>
-        <a class="ghost-button compact-button" href="<?= site_url('crm') ?>">Buka CRM</a>
+        <div class="button-row" style="display: flex; flex-wrap: wrap; gap: 8px; align-items: center;">
+            <a class="ghost-button compact-button" href="<?= site_url('users/crm-export') ?>">&#128229; Download Excel CRM</a>
+            <a class="ghost-button compact-button" href="<?= site_url('crm') ?>">Buka CRM</a>
+        </div>
     </div>
     <div class="table-control-bar">
         <input class="control table-search-control" type="search" placeholder="Cari akun CRM, role, status, atau kampus" data-table-filter>
@@ -602,6 +606,7 @@ $reviewCrmUsers = array_values(array_filter($crmUsers, static fn (array $user): 
             <span class="eyebrow">User</span>
             <h2>Daftar akun</h2>
         </div>
+        <a class="primary-button compact-button" href="<?= site_url('users/export') ?>">&#128229; Download Excel User</a>
     </div>
     <div class="table-control-bar">
         <input class="control table-search-control" type="search" placeholder="Cari nama, username, email, role, status, atau kampus" data-table-filter>

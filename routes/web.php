@@ -200,6 +200,8 @@ Route::middleware('legacy.auth')->group(function (): void {
     Route::post('notifications/read-all', [EventSuite::class, 'markNotificationsRead'])->middleware('access:notifications');
 
     Route::get('users', [EventSuite::class, 'users'])->middleware('role:Admin Sistem');
+    Route::get('users/export', [EventSuite::class, 'exportUsers'])->middleware('role:Admin Sistem');
+    Route::get('users/crm-export', [EventSuite::class, 'exportCrmUsers'])->middleware('role:Admin Sistem');
     Route::match(['get', 'post'], 'impersonate/leave', [EventSuite::class, 'leaveImpersonation']);
     Route::match(['get', 'post'], 'impersonate/{id}', [EventSuite::class, 'impersonateUser'])->whereNumber('id');
     Route::post('users', [EventSuite::class, 'storeUser'])->middleware('role:Admin Sistem');
