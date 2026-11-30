@@ -48,4 +48,42 @@ class OneCampusSchoolReportModel extends Model
             ->join('users', 'users.id = one_campus_school_reports.created_by', 'left')
             ->join('users AS verifiers', 'verifiers.id = one_campus_school_reports.bjs_verified_by', 'left');
     }
+
+    private static bool $bjsNotesSchemaChecked = false;
+
+    /**
+     * Expand one_campus_school_reports.bjs_notes to TEXT once so longer BJS revision comments never truncate/fail.
+     */
+    public static function ensureBjsNotesTextColumnOnce(): void
+    {
+        if (self::$bjsNotesSchemaChecked) {
+            return;
+        }
+
+        self::$bjsNotesSchemaChecked = true;
+
+        try {
+            if (SystemSettingModel::getSetting('one_campus_bjs_notes_text_v1', '') === '1') {
+                return;
+            }
+
+            if (! \Illuminate\Support\Facades\Schema::hasTable('one_campus_school_reports')) {
+                return;
+            }
+
+            if (\Illuminate\Support\Facades\Schema::hasColumn('one_campus_school_reports', 'bjs_notes')) {
+                \Illuminate\Support\Facades\DB::statement('ALTER TABLE `one_campus_school_reports` MODIFY COLUMN `bjs_notes` TEXT NULL');
+            } else {
+                \Illuminate\Support\Facades\DB::statement('ALTER TABLE `one_campus_school_reports` ADD COLUMN `bjs_notes` TEXT NULL AFTER `bjs_verified_by`');
+            }
+
+            SystemSettingModel::setSetting(
+                'one_campus_bjs_notes_text_v1',
+                '1',
+                'Expand one_campus_school_reports.bjs_notes to TEXT'
+            );
+        } catch (\Throwable $e) {
+            // Leave silently if database permissions disallow DDL; model update still runs.
+        }
+    }
 }

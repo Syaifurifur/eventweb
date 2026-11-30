@@ -6661,29 +6661,34 @@ class EventSuite extends BaseController
             'notes' => trim((string) $this->request->getPost('notes')) ?: null,
         ];
 
+        OneCampusSchoolReportModel::ensureBjsNotesTextColumnOnce();
         $model->update($id, $updatePayload);
 
         if ($wasRevisionSubmitted) {
-            $reviserName = (string) (session('user.name') ?: 'Pengunggah');
-            $adminRecipients = (new UserModel())
-                ->whereIn('role', ['Administrasi', 'Admin Sistem', 'Super Admin', 'Superadmin', 'Admin'])
-                ->where('status', 'Aktif')
-                ->findAll();
-            $notifModel = new NotificationModel();
-            $notifMsg = 'Revisi BJS Selesai Diperbarui (' . $schoolName . ') oleh ' . $reviserName . ' — siap diverifikasi ulang.';
-            if (mb_strlen($notifMsg) > 250) {
-                $notifMsg = mb_substr($notifMsg, 0, 247) . '...';
-            }
-            foreach ($adminRecipients as $adminUser) {
-                $uid = (int) ($adminUser['id'] ?? 0);
-                if ($uid > 0) {
-                    $notifModel->insert([
-                        'user_id' => $uid,
-                        'type' => 'sixty-school',
-                        'message' => $notifMsg,
-                        'read_at' => null,
-                    ]);
+            try {
+                $reviserName = (string) (session('user.name') ?: 'Pengunggah');
+                $adminRecipients = (new UserModel())
+                    ->whereIn('role', ['Administrasi', 'Admin Sistem', 'Super Admin', 'Superadmin', 'Admin'])
+                    ->where('status', 'Aktif')
+                    ->findAll();
+                $notifModel = new NotificationModel();
+                $notifMsg = 'Revisi BJS Selesai Diperbarui (' . $schoolName . ') oleh ' . $reviserName . ' — siap diverifikasi ulang.';
+                if (mb_strlen($notifMsg) > 250) {
+                    $notifMsg = mb_substr($notifMsg, 0, 247) . '...';
                 }
+                foreach ($adminRecipients as $adminUser) {
+                    $uid = (int) ($adminUser['id'] ?? 0);
+                    if ($uid > 0) {
+                        $notifModel->insert([
+                            'user_id' => $uid,
+                            'type' => 'sixty-school',
+                            'message' => $notifMsg,
+                            'read_at' => null,
+                        ]);
+                    }
+                }
+            } catch (\Throwable $e) {
+                // Non-blocking notification failure
             }
         }
 
@@ -6836,6 +6841,8 @@ class EventSuite extends BaseController
             return redirect()->back()->with('error', 'Hanya role Administrasi dan Superadmin yang berhak melakukan verifikasi program BJS.');
         }
 
+        OneCampusSchoolReportModel::ensureBjsNotesTextColumnOnce();
+
         $model = new OneCampusSchoolReportModel();
         $report = $model->find($id);
 
@@ -6844,7 +6851,7 @@ class EventSuite extends BaseController
         }
 
         $currentStatus = (string) ($report['bjs_status'] ?? 'Belum Aktif');
-        $targetAction = trim((string) $this->request->getPost('action'));
+        $targetAction = trim((string) ($this->request->getPost('bjs_action') ?: $this->request->getPost('action')));
         $notes = trim((string) $this->request->getPost('bjs_notes'));
 
         $newStatus = 'Aktif';
@@ -6879,13 +6886,20 @@ class EventSuite extends BaseController
 
             $uploaderId = (int) ($report['created_by'] ?? 0);
             if ($uploaderId > 0) {
-                $notifMsg = 'Revisi BJS Sixty School (' . ($report['school_name'] ?? 'Sekolah') . ') oleh ' . $userName . ': ' . $notes;
-                (new NotificationModel())->insert([
-                    'user_id' => $uploaderId,
-                    'type' => 'sixty-school',
-                    'message' => mb_strlen($notifMsg) > 250 ? mb_substr($notifMsg, 0, 247) . '...' : $notifMsg,
-                    'read_at' => null,
-                ]);
+                try {
+                    $uploaderExists = (new UserModel())->find($uploaderId);
+                    if ($uploaderExists) {
+                        $notifMsg = 'Revisi BJS Sixty School (' . ($report['school_name'] ?? 'Sekolah') . ') oleh ' . $userName . ': ' . $notes;
+                        (new NotificationModel())->insert([
+                            'user_id' => $uploaderId,
+                            'type' => 'sixty-school',
+                            'message' => mb_strlen($notifMsg) > 250 ? mb_substr($notifMsg, 0, 247) . '...' : $notifMsg,
+                            'read_at' => null,
+                        ]);
+                    }
+                } catch (\Throwable $e) {
+                    // Non-blocking notification failure
+                }
             }
 
             $msg = "Status BJS untuk {$report['school_name']} ditandai Perlu Revisi dengan komentar untuk pengunggah.";

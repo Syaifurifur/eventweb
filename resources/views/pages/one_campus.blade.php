@@ -1137,7 +1137,10 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                                         <button type="button"
                                                 class="ghost-button compact-button"
                                                 style="font-size: 0.68rem; padding: 2px 7px; color: #b91c1c; border-color: #fca5a5; font-weight: 700;"
-                                                onclick="openBjsRevisionModal(<?= (int) $row['id'] ?>, '<?= esc($row['school_name'] ?? '-', 'js') ?>', '<?= esc($bjsNotesRow, 'js') ?>')"
+                                                data-school-id="<?= (int) $row['id'] ?>"
+                                                data-school-name="<?= esc($row['school_name'] ?? '-') ?>"
+                                                data-bjs-notes="<?= esc($bjsNotesRow) ?>"
+                                                onclick="openBjsRevisionModalFromButton(this)"
                                                 title="Tambahkan komentar revisi untuk pengunggah">
                                             ⚠ Revisi
                                         </button>
@@ -2475,13 +2478,22 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 });
 
+function openBjsRevisionModalFromButton(btn) {
+    if (!btn) return;
+    openBjsRevisionModal(
+        btn.dataset.schoolId || '',
+        btn.dataset.schoolName || '-',
+        btn.dataset.bjsNotes || ''
+    );
+}
+
 function openBjsRevisionModal(schoolId, schoolName, existingNotes) {
     const modal = document.getElementById('bjsRevisionModal');
     const form = document.getElementById('bjsRevisionForm');
     const title = document.getElementById('bjsRevisionSchoolName');
     const textarea = document.getElementById('bjsRevisionNotes');
     if (!modal || !form || !title || !textarea) return;
-    form.action = '<?= site_url('one-campus/schools') ?>/' + schoolId + '/verify-bjs';
+    form.setAttribute('action', '<?= site_url('one-campus/schools') ?>/' + encodeURIComponent(schoolId) + '/verify-bjs');
     title.textContent = schoolName || '-';
     textarea.value = existingNotes || '';
     modal.style.display = 'flex';
@@ -2492,9 +2504,15 @@ function closeBjsRevisionModal() {
     const modal = document.getElementById('bjsRevisionModal');
     if (modal) modal.style.display = 'none';
 }
+
+document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+        closeBjsRevisionModal();
+    }
+});
 </script>
 
-<div id="bjsRevisionModal" style="display: none; position: fixed; inset: 0; z-index: 9999; background: rgba(15, 23, 42, 0.55); align-items: center; justify-content: center; padding: 16px;">
+<div id="bjsRevisionModal" onclick="if (event.target === this) closeBjsRevisionModal();" style="display: none; position: fixed; inset: 0; z-index: 9999; background: rgba(15, 23, 42, 0.55); align-items: center; justify-content: center; padding: 16px;">
     <div style="background: var(--surface, #ffffff); color: var(--text-main, #0f172a); border-radius: 12px; max-width: 480px; width: 100%; padding: 20px; box-shadow: 0 20px 40px rgba(0,0,0,0.25); border: 1px solid var(--border-color, #e2e8f0);">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
             <strong style="font-size: 1rem; color: #b91c1c;">⚠ Komentar Revisi BJS</strong>
@@ -2506,7 +2524,7 @@ function closeBjsRevisionModal() {
         </p>
         <form id="bjsRevisionForm" method="post" action="">
             <?= csrf_field() ?>
-            <input type="hidden" name="action" value="revision">
+            <input type="hidden" name="bjs_action" value="revision">
             <textarea id="bjsRevisionNotes" name="bjs_notes" class="control" rows="4" required placeholder="Contoh: Tanda tangan kepala sekolah pada MoU belum ada / link Google Drive belum publik..."></textarea>
             <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px;">
                 <button type="button" class="ghost-button compact-button" onclick="closeBjsRevisionModal()">Batal</button>

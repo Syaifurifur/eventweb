@@ -136,7 +136,7 @@ $iconBg = $isBjsActive ? '#10b981' : ($isBjsRevision ? '#dc2626' : ($isBjsRevise
                 <summary style="cursor: pointer; font-size: 0.8rem; font-weight: 700; color: #b91c1c; text-align: right;">⚠ Minta Revisi / Tambah Komentar</summary>
                 <form action="<?= site_url('one-campus/schools/' . $schoolId . '/verify-bjs') ?>" method="post" style="margin-top: 8px; display: flex; flex-direction: column; gap: 6px;">
                     <?= csrf_field() ?>
-                    <input type="hidden" name="action" value="revision">
+                    <input type="hidden" name="bjs_action" value="revision">
                     <textarea class="control" name="bjs_notes" rows="2" required placeholder="Tulis komentar revisi untuk pengunggah..." style="font-size: 0.82rem;"><?= esc($bjsNoteText) ?></textarea>
                     <button type="submit" class="primary-button compact-button" style="background: #dc2626; border-color: #dc2626; color: #fff; font-weight: 700;">Kirim Komentar Revisi</button>
                 </form>
