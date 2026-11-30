@@ -75,6 +75,8 @@ class CrmRealtimeReportService
      */
     public function getReportData(?string $requestedCampusParam = null, bool $canViewAllCampuses = true, string $userCampusFullName = 'UBSI KAMPUS YOGYAKARTA', string $pmbPeriod = 'all'): array
     {
+        \App\Models\CrmLeadModel::clearUnfollowedStage1AutoMinatLabelsOnce();
+
         $now = new \DateTimeImmutable('now', new \DateTimeZone('Asia/Jakarta'));
         $timestamp = $now->format('d M Y, H:i:s') . ' WIB';
 

@@ -1589,7 +1589,7 @@ class EventSuite extends BaseController
                 'student_class' => $studentClass !== null ? mb_substr($studentClass, 0, 30) : null,
                 'school_origin' => mb_substr($schoolOrigin, 0, 180),
                 'prospect_status' => $prospectStatus,
-                'label' => $prospectStatus === 'priority' ? 'Minat/Tertarik' : ($existingLead['label'] ?? null),
+                'label' => $existingLead['label'] ?? null,
                 'notes' => $notesSummary,
             ]);
         } else {
@@ -1605,7 +1605,7 @@ class EventSuite extends BaseController
                 'whatsapp' => $whatsapp,
                 'stage' => 'Tahap 1',
                 'prospect_status' => $prospectStatus,
-                'label' => $prospectStatus === 'priority' ? 'Minat/Tertarik' : null,
+                'label' => null,
                 'agent_id' => null,
                 'notes' => $notesSummary,
                 'rejection_reason' => null,

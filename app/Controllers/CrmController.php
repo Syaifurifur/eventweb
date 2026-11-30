@@ -132,6 +132,8 @@ class CrmController extends BaseController
 
     public function index()
     {
+        CrmLeadModel::clearUnfollowedStage1AutoMinatLabelsOnce();
+
         $leadModel = new CrmLeadModel();
         $userModel = new CrmUserModel();
         $isAdmin = $this->isCrmAdmin();
@@ -265,6 +267,8 @@ class CrmController extends BaseController
 
     public function agentMonitoring()
     {
+        CrmLeadModel::clearUnfollowedStage1AutoMinatLabelsOnce();
+
         $isAdmin = $this->isCrmAdmin();
         $currentUserId = (int) session('crmUser.id');
         $currentCrmCampusId = $this->currentCrmCampusId();
@@ -484,7 +488,7 @@ class CrmController extends BaseController
                 'student_class' => ($row['student_class'] ?? '') !== '' ? mb_substr((string) $row['student_class'], 0, 30) : null,
                 'prospect_status' => $prospectStatus,
                 'stage' => 'Tahap 1',
-                'label' => $prospectStatus === 'priority' ? 'Minat/Tertarik' : null,
+                'label' => null,
                 'agent_id' => null,
                 'notes' => ($row['notes'] ?? '') !== '' ? mb_substr((string) $row['notes'], 0, 1950) : null,
             ];
