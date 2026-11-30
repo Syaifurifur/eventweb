@@ -175,13 +175,19 @@ class CrmController extends BaseController
         }
         $pmbPeriodCounts['all'] = $totalAllPmb;
 
+        $allowedSorts = ['latest', 'oldest', 'stage_asc', 'stage_desc', 'label_asc', 'label_desc'];
+        $sort = trim((string) $this->request->getGet('sort'));
+        if (! in_array($sort, $allowedSorts, true)) {
+            $sort = 'latest';
+        }
+
         $builder = $leadModel
             ->select('crm_leads.*, crm_users.full_name AS agent_name, crm_upload_batches.batch_code, events.code AS event_code, events.title AS event_title, campuses.name AS campus_name')
             ->join('crm_users', 'crm_users.id = crm_leads.agent_id', 'left')
             ->join('crm_upload_batches', 'crm_upload_batches.id = crm_leads.batch_id', 'left')
             ->join('events', 'events.id = crm_leads.event_id', 'left')
-            ->join('campuses', 'campuses.id = events.campus_id', 'left')
-            ->orderBy('crm_leads.id', 'DESC');
+            ->join('campuses', 'campuses.id = events.campus_id', 'left');
+        $this->applyLeadSorting($builder, $sort);
 
         if (! $isAdmin) {
             $builder->where('crm_leads.agent_id', $currentUserId);
@@ -231,8 +237,13 @@ class CrmController extends BaseController
             'unassigned' => (string) $this->request->getGet('unassigned'),
             'prospect_priority' => (string) $this->request->getGet('prospect_priority'),
             'pmb_period' => $selectedPmbPeriod,
+            'sort' => $sort !== 'latest' ? $sort : '',
         ];
         $paginationQuery = array_filter($filters, static fn (string $value): bool => $value !== '');
+
+        $crmUsersList = $crmUsersBuilder->findAll();
+        $batches = $this->crmUploadBatches();
+        $batchCount = count($this->crmUploadBatches(100));
 
         return view('pages/crm_dashboard', [
             'title' => 'CRM Admin',
@@ -247,8 +258,10 @@ class CrmController extends BaseController
             'leads' => $leads,
             'leadLogsByLeadId' => $leadLogsByLeadId,
             'agents' => $this->crmAgentOptions($currentCrmCampusId),
-            'users' => $crmUsersBuilder->findAll(),
-            'batches' => $this->crmUploadBatches(),
+            'users' => $crmUsersList,
+            'userCount' => count($crmUsersList),
+            'batches' => $batches,
+            'batchCount' => $batchCount,
             'events' => $events,
             'campuses' => $this->crmCampusOptions($currentCrmCampusId),
             'filters' => $filters,
@@ -262,6 +275,70 @@ class CrmController extends BaseController
                 'query' => $paginationQuery,
             ],
             'schools' => $this->schoolOptions($allLeads),
+        ]);
+    }
+
+    public function uploadPage()
+    {
+        $this->requireCrmAdmin();
+
+        $defaultPmbPeriod = \App\Models\SystemSettingModel::getSetting('crm_default_pmb_period', 'September 2025 - September 2026');
+        $availablePmbPeriods = $this->getAvailableCrmPmbPeriods();
+        if (! isset($availablePmbPeriods[$defaultPmbPeriod])) {
+            $availablePmbPeriods = [$defaultPmbPeriod => $defaultPmbPeriod] + $availablePmbPeriods;
+        }
+        $selectedPmbPeriod = trim((string) (old('pmb_period') ?: ($this->request->getGet('pmb_period') ?? $defaultPmbPeriod)));
+        if ($selectedPmbPeriod === '' || $selectedPmbPeriod === 'all') {
+            $selectedPmbPeriod = $defaultPmbPeriod;
+        }
+
+        return view('pages/crm_upload', [
+            'title' => 'Upload Data Excel CRM',
+            'crmUser' => session('crmUser'),
+            'isAdmin' => true,
+            'events' => $this->crmEventOptions(),
+            'availablePmbPeriods' => $availablePmbPeriods,
+            'defaultPmbPeriod' => $defaultPmbPeriod,
+            'selectedPmbPeriod' => $selectedPmbPeriod,
+            'selectedEventId' => (string) (old('event_id') ?: ($this->request->getGet('event_id') ?? '')),
+            'recentBatches' => $this->crmUploadBatches(5),
+        ]);
+    }
+
+    public function uploadHistoryPage()
+    {
+        $this->requireCrmAdmin();
+
+        return view('pages/crm_upload_history', [
+            'title' => 'Riwayat Upload Excel CRM',
+            'crmUser' => session('crmUser'),
+            'isAdmin' => true,
+            'batches' => $this->crmUploadBatches(100),
+        ]);
+    }
+
+    public function usersPage()
+    {
+        $this->requireCrmAdmin();
+
+        $currentCrmCampusId = $this->currentCrmCampusId();
+        $crmUsersBuilder = (new CrmUserModel())
+            ->select('crm_users.*, campuses.name AS campus_name')
+            ->join('campuses', 'campuses.id = crm_users.campus_id', 'left')
+            ->withDeleted()
+            ->orderBy('crm_users.role', 'ASC')
+            ->orderBy('crm_users.full_name', 'ASC');
+        if ($currentCrmCampusId !== null) {
+            $crmUsersBuilder->where('crm_users.campus_id', $currentCrmCampusId);
+        }
+
+        return view('pages/crm_users', [
+            'title' => 'Manajemen User CRM',
+            'crmUser' => session('crmUser'),
+            'isAdmin' => true,
+            'campusScope' => $currentCrmCampusId,
+            'users' => $crmUsersBuilder->findAll(),
+            'campuses' => $this->crmCampusOptions($currentCrmCampusId),
         ]);
     }
 
@@ -381,8 +458,13 @@ class CrmController extends BaseController
 
         $password = (string) $this->request->getPost('password');
         if (strlen($password) < 6) {
-            return redirect()->to(site_url('crm'))->withInput()->with('error', 'Password minimal 6 karakter.');
+            return redirect()->to(site_url('crm/users'))->withInput()->with('error', 'Password minimal 6 karakter.');
         }
+
+        $campusScope = $this->currentCrmCampusId();
+        $campusId = $campusScope !== null
+            ? $campusScope
+            : (((int) $this->request->getPost('campus_id')) > 0 ? (int) $this->request->getPost('campus_id') : null);
 
         $model = new CrmUserModel();
         $ok = $model->insert([
@@ -391,14 +473,14 @@ class CrmController extends BaseController
             'full_name' => trim((string) $this->request->getPost('full_name')),
             'role' => (string) $this->request->getPost('role') ?: 'Agent',
             'status' => (string) $this->request->getPost('status') ?: 'Active',
-            'campus_id' => $this->currentCrmCampusId(),
+            'campus_id' => $campusId,
         ]);
 
         if (! $ok) {
-            return redirect()->to(site_url('crm'))->withInput()->with('error', implode(' ', $model->errors()));
+            return redirect()->to(site_url('crm/users'))->withInput()->with('error', implode(' ', $model->errors()));
         }
 
-        return redirect()->to(site_url('crm'))->with('success', 'User CRM berhasil dibuat.');
+        return redirect()->to(site_url('crm/users'))->with('success', 'User CRM berhasil dibuat.');
     }
 
     public function deleteUser(int $id)
@@ -406,12 +488,12 @@ class CrmController extends BaseController
         $this->requireCrmAdmin();
 
         if ((int) session('crmUser.id') === $id) {
-            return redirect()->to(site_url('crm'))->with('error', 'Akun CRM yang sedang dipakai tidak dapat dihapus.');
+            return redirect()->to(site_url('crm/users'))->with('error', 'Akun CRM yang sedang dipakai tidak dapat dihapus.');
         }
 
         (new CrmUserModel())->delete($id);
 
-        return redirect()->to(site_url('crm'))->with('success', 'User CRM berhasil dinonaktifkan.');
+        return redirect()->to(site_url('crm/users'))->with('success', 'User CRM berhasil dinonaktifkan.');
     }
 
     public function uploadLeads()
@@ -421,21 +503,33 @@ class CrmController extends BaseController
         $eventId = (int) $this->request->getPost('event_id');
         $event = $eventId > 0 ? (new EventModel())->find($eventId) : null;
         if (! $event) {
-            return redirect()->to(site_url('crm'))->with('error', 'Pilih event sumber data CRM terlebih dahulu.');
+            return redirect()->to(site_url('crm/upload'))->withInput()->with('error', 'Pilih event sumber data CRM terlebih dahulu dari daftar.');
         }
 
         if (! $this->crmAdminCanUseCampus((int) ($event['campus_id'] ?? 0))) {
-            return redirect()->to(site_url('crm'))->with('error', 'Anda hanya dapat upload data CRM untuk kampus sendiri.');
+            return redirect()->to(site_url('crm/upload'))->withInput()->with('error', 'Anda hanya dapat upload data CRM untuk kampus sendiri.');
         }
 
         $file = $this->request->getFile('lead_file');
         if (! $file || ! $file->isValid()) {
-            return redirect()->to(site_url('crm'))->with('error', 'File data calon pendaftar belum dipilih.');
+            $errCode = $file && method_exists($file, 'getError') ? (int) $file->getError() : UPLOAD_ERR_NO_FILE;
+            $errMsg = in_array($errCode, [UPLOAD_ERR_INI_SIZE, UPLOAD_ERR_FORM_SIZE], true)
+                ? 'Ukuran file terlalu besar melebihi batas upload server. Perkecil file atau pecah menjadi beberapa batch.'
+                : 'File data calon pendaftar belum dipilih atau gagal diunggah.';
+
+            return redirect()->to(site_url('crm/upload'))->withInput()->with('error', $errMsg);
         }
 
         $extension = strtolower($file->getClientExtension() ?: pathinfo($file->getClientName(), PATHINFO_EXTENSION));
         if (! in_array($extension, ['csv', 'xlsx', 'xls'], true)) {
-            return redirect()->to(site_url('crm'))->with('error', 'Format file harus Excel (.xlsx / .xls) atau CSV.');
+            return redirect()->to(site_url('crm/upload'))->withInput()->with('error', 'Format file harus Excel (.xlsx / .xls) atau CSV.');
+        }
+
+        if ($extension === 'xls') {
+            $headerBytes = @file_get_contents($file->getTempName(), false, null, 0, 8);
+            if (is_string($headerBytes) && str_starts_with($headerBytes, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")) {
+                return redirect()->to(site_url('crm/upload'))->withInput()->with('error', 'Format Excel lama (.xls biner 97–2003) tidak didukung parser langsung. Silakan Save As file Anda ke format .xlsx atau .csv lalu upload ulang.');
+            }
         }
 
         $rows = match ($extension) {
@@ -445,7 +539,7 @@ class CrmController extends BaseController
         };
 
         if ($rows === []) {
-            return redirect()->to(site_url('crm'))->with('error', 'File tidak berisi data yang bisa dibaca.');
+            return redirect()->to(site_url('crm/upload'))->withInput()->with('error', 'File tidak berisi data yang bisa dibaca. Pastikan terdapat kolom Nama Siswa.');
         }
 
         $defaultPeriod = \App\Models\SystemSettingModel::getSetting('crm_default_pmb_period', 'September 2025 - September 2026');
@@ -462,8 +556,96 @@ class CrmController extends BaseController
             'uploaded_at' => date('Y-m-d H:i:s'),
         ], true);
 
+        $leadModel = new CrmLeadModel();
+        $activeAgentIds = array_flip(array_map(
+            static fn (array $row): int => (int) ($row['id'] ?? 0),
+            (new CrmUserModel())->where('status', 'Active')->findAll()
+        ));
+
+        $normalizeNameSchoolKey = static function (string $name, string $school): string {
+            $normName = mb_strtolower(preg_replace('/\s+/', ' ', trim($name)) ?? '');
+            $normSchool = mb_strtolower(preg_replace('/\s+/', ' ', trim($school)) ?? '');
+
+            return $normName . '|' . $normSchool;
+        };
+        $normalizeWaKey = function (string $wa): string {
+            $digits = preg_replace('/\D+/', '', $this->normalizeWhatsappNumber($wa)) ?? '';
+
+            return strlen($digits) >= 8 ? $digits : '';
+        };
+        $hasFollowUpResult = static function (array $row): bool {
+            return ($row['stage'] ?? 'Tahap 1') !== 'Tahap 1'
+                || trim((string) ($row['label'] ?? '')) !== ''
+                || ! empty($row['responded_at'])
+                || trim((string) ($row['rejection_reason'] ?? '')) !== '';
+        };
+
+        // Preserve active leads in the same event so re-uploading a refreshed list never resets follow-up progress.
+        $activeByWa = [];
+        $activeByNameSchool = [];
+        $carryOverByWa = [];
+        $carryOverByNameSchool = [];
+
+        $eventHistoryRows = (new CrmLeadModel())
+            ->withDeleted()
+            ->where('event_id', $eventId)
+            ->orderBy('id', 'DESC')
+            ->findAll();
+
+        foreach ($eventHistoryRows as $existingRow) {
+            $eWaKey = $normalizeWaKey((string) ($existingRow['whatsapp'] ?? ''));
+            $eNsKey = $normalizeNameSchoolKey(
+                (string) ($existingRow['student_name'] ?? ''),
+                (string) ($existingRow['school_origin'] ?? '')
+            );
+
+            if (empty($existingRow['deleted_at'])) {
+                if ($eWaKey !== '' && ! isset($activeByWa[$eWaKey])) {
+                    $activeByWa[$eWaKey] = $existingRow;
+                }
+                if ($eNsKey !== '|' && ! isset($activeByNameSchool[$eNsKey])) {
+                    $activeByNameSchool[$eNsKey] = $existingRow;
+                }
+            } elseif ($hasFollowUpResult($existingRow)) {
+                if ($eWaKey !== '' && ! isset($carryOverByWa[$eWaKey])) {
+                    $carryOverByWa[$eWaKey] = $existingRow;
+                }
+                if ($eNsKey !== '|' && ! isset($carryOverByNameSchool[$eNsKey])) {
+                    $carryOverByNameSchool[$eNsKey] = $existingRow;
+                }
+            }
+        }
+
+        // Secondary carry-over source: previously followed-up leads in the same PMB period matched by WA.
+        $periodFollowedRows = (new CrmLeadModel())
+            ->where('pmb_period', $pmbPeriod)
+            ->where('whatsapp !=', '')
+            ->groupStart()
+                ->where('stage !=', 'Tahap 1')
+                ->orWhere('label !=', '')
+                ->orWhere('responded_at !=', null)
+            ->groupEnd()
+            ->orderBy('responded_at', 'DESC')
+            ->orderBy('id', 'DESC')
+            ->findAll();
+
+        foreach ($periodFollowedRows as $periodRow) {
+            if (! $hasFollowUpResult($periodRow)) {
+                continue;
+            }
+            $pWaKey = $normalizeWaKey((string) ($periodRow['whatsapp'] ?? ''));
+            if ($pWaKey !== '' && ! isset($carryOverByWa[$pWaKey])) {
+                $carryOverByWa[$pWaKey] = $periodRow;
+            }
+        }
+
         $payload = [];
         $priorityCount = 0;
+        $preservedExistingCount = 0;
+        $carriedOverCount = 0;
+        $seenInUploadWa = [];
+        $seenInUploadNs = [];
+
         foreach ($rows as $row) {
             $studentName = trim((string) ($row['student_name'] ?? ''));
             if (mb_strlen($studentName) < 2) {
@@ -472,6 +654,82 @@ class CrmController extends BaseController
             $schoolOrigin = trim((string) ($row['school_origin'] ?? ''));
             $whatsapp = trim((string) ($row['whatsapp'] ?? ''));
             $prospectStatus = $row['prospect_status'] ?? null;
+
+            $waKey = $normalizeWaKey($whatsapp);
+            $nsKey = $normalizeNameSchoolKey($studentName, $schoolOrigin);
+
+            if (($waKey !== '' && isset($seenInUploadWa[$waKey])) || ($nsKey !== '|' && $schoolOrigin !== '' && isset($seenInUploadNs[$nsKey]))) {
+                continue;
+            }
+            if ($waKey !== '') {
+                $seenInUploadWa[$waKey] = true;
+            }
+            if ($schoolOrigin !== '') {
+                $seenInUploadNs[$nsKey] = true;
+            }
+
+            // Case A: student already exists in this event -> keep follow-up result untouched, backfill blank profile info only.
+            $existingLead = ($waKey !== '' ? ($activeByWa[$waKey] ?? null) : null)
+                ?? ($schoolOrigin !== '' ? ($activeByNameSchool[$nsKey] ?? null) : ($activeByNameSchool[$nsKey] ?? null));
+
+            if ($existingLead !== null) {
+                $backfill = [];
+                if (trim((string) ($existingLead['school_origin'] ?? '')) === '' && $schoolOrigin !== '') {
+                    $backfill['school_origin'] = mb_substr($schoolOrigin, 0, 180);
+                }
+                if (trim((string) ($existingLead['whatsapp'] ?? '')) === '' && $whatsapp !== '') {
+                    $backfill['whatsapp'] = mb_substr($whatsapp, 0, 40);
+                }
+                if (trim((string) ($existingLead['email'] ?? '')) === '' && ($row['email'] ?? '') !== '') {
+                    $backfill['email'] = mb_substr((string) $row['email'], 0, 160);
+                }
+                if (trim((string) ($existingLead['participant_status'] ?? '')) === '' && ($row['participant_status'] ?? '') !== '') {
+                    $backfill['participant_status'] = mb_substr((string) $row['participant_status'], 0, 60);
+                }
+                if (trim((string) ($existingLead['student_class'] ?? '')) === '' && ($row['student_class'] ?? '') !== '') {
+                    $backfill['student_class'] = mb_substr((string) $row['student_class'], 0, 30);
+                }
+                if (empty($existingLead['prospect_status']) && $prospectStatus !== null) {
+                    $backfill['prospect_status'] = $prospectStatus;
+                }
+                if ($backfill !== []) {
+                    $leadModel->update((int) $existingLead['id'], $backfill);
+                }
+                $preservedExistingCount++;
+                continue;
+            }
+
+            // Case B: student is being re-inserted (e.g. after batch delete/refresh) -> restore previous follow-up result.
+            $carryOver = ($waKey !== '' ? ($carryOverByWa[$waKey] ?? null) : null)
+                ?? ($carryOverByNameSchool[$nsKey] ?? null);
+
+            $stageValue = 'Tahap 1';
+            $labelValue = null;
+            $rejectionReasonValue = null;
+            $respondedAtValue = null;
+            $agentIdValue = null;
+            $notesValue = ($row['notes'] ?? '') !== '' ? mb_substr((string) $row['notes'], 0, 1950) : null;
+
+            if ($carryOver !== null) {
+                $stageValue = in_array($carryOver['stage'] ?? '', ['Tahap 1', 'Tahap 2', 'Tahap 3'], true)
+                    ? (string) $carryOver['stage']
+                    : 'Tahap 1';
+                $labelValue = trim((string) ($carryOver['label'] ?? '')) !== '' ? (string) $carryOver['label'] : null;
+                $rejectionReasonValue = trim((string) ($carryOver['rejection_reason'] ?? '')) !== ''
+                    ? (string) $carryOver['rejection_reason']
+                    : null;
+                $respondedAtValue = ! empty($carryOver['responded_at']) ? (string) $carryOver['responded_at'] : null;
+                $prevAgentId = (int) ($carryOver['agent_id'] ?? 0);
+                if ($prevAgentId > 0 && isset($activeAgentIds[$prevAgentId])) {
+                    $agentIdValue = $prevAgentId;
+                }
+                $prevNotes = trim((string) ($carryOver['notes'] ?? ''));
+                if ($prevNotes !== '') {
+                    $notesValue = mb_substr($prevNotes, 0, 1950);
+                }
+                $carriedOverCount++;
+            }
+
             if ($prospectStatus === 'priority') {
                 $priorityCount++;
             }
@@ -487,28 +745,47 @@ class CrmController extends BaseController
                 'participant_status' => ($row['participant_status'] ?? '') !== '' ? mb_substr((string) $row['participant_status'], 0, 60) : null,
                 'student_class' => ($row['student_class'] ?? '') !== '' ? mb_substr((string) $row['student_class'], 0, 30) : null,
                 'prospect_status' => $prospectStatus,
-                'stage' => 'Tahap 1',
-                'label' => null,
-                'agent_id' => null,
-                'notes' => ($row['notes'] ?? '') !== '' ? mb_substr((string) $row['notes'], 0, 1950) : null,
+                'stage' => $stageValue,
+                'label' => $labelValue,
+                'rejection_reason' => $rejectionReasonValue,
+                'responded_at' => $respondedAtValue,
+                'agent_id' => $agentIdValue,
+                'notes' => $notesValue,
             ];
+        }
+
+        if ($payload === [] && $preservedExistingCount > 0) {
+            (new CrmUploadBatchModel())->delete($batchId);
+
+            return redirect()
+                ->to(site_url('crm?pmb_period=' . urlencode($pmbPeriod) . '&event_id=' . $eventId))
+                ->with('success', 'Semua (' . $preservedExistingCount . ') data siswa pada file ini sudah terdaftar di Event ' . $event['code'] . '. Hasil follow-up sebelumnya tetap dipertahankan (tidak di-reset baru).');
         }
 
         if ($payload === []) {
             (new CrmUploadBatchModel())->delete($batchId);
 
-            return redirect()->to(site_url('crm'))->with('error', 'Tidak ada baris valid yang bisa disimpan. Pastikan kolom Nama Siswa terisi.');
+            return redirect()->to(site_url('crm/upload'))->withInput()->with('error', 'Tidak ada baris valid yang bisa disimpan. Pastikan kolom Nama Siswa terisi.');
         }
 
-        $leadModel = new CrmLeadModel();
         foreach (array_chunk($payload, 500) as $chunk) {
             $leadModel->insertBatch($chunk);
         }
         (new CrmUploadBatchModel())->update($batchId, ['total_rows' => count($payload)]);
 
         $priorityInfo = $priorityCount > 0 ? ' (' . $priorityCount . ' Prospek Prioritas Chat)' : '';
+        $extraParts = [];
+        if ($preservedExistingCount > 0) {
+            $extraParts[] = $preservedExistingCount . ' data lama dipertahankan hasil follow-up sebelumnya (tidak di-reset)';
+        }
+        if ($carriedOverCount > 0) {
+            $extraParts[] = $carriedOverCount . ' data melanjutkan status follow-up sebelumnya';
+        }
+        $extraInfo = $extraParts !== [] ? ' ' . implode('; ', $extraParts) . '.' : '';
 
-        return redirect()->to(site_url('crm?pmb_period=' . urlencode($pmbPeriod) . '&event_id=' . $eventId))->with('success', count($payload) . ' data calon pendaftar berhasil diupload' . $priorityInfo . ' ke klaster PMB ' . $pmbPeriod . ' (Event ' . $event['code'] . ').');
+        return redirect()
+            ->to(site_url('crm?pmb_period=' . urlencode($pmbPeriod) . '&event_id=' . $eventId))
+            ->with('success', count($payload) . ' data calon pendaftar baru berhasil diupload' . $priorityInfo . ' ke klaster PMB ' . $pmbPeriod . ' (Event ' . $event['code'] . ').' . $extraInfo);
     }
 
     public function assignLeads()
@@ -603,6 +880,19 @@ class CrmController extends BaseController
 
     public function updateLead(int $id)
     {
+        $isAjax = request()->ajax()
+            || request()->expectsJson()
+            || strtolower((string) request()->header('X-Requested-With')) === 'xmlhttprequest';
+
+        $rawReturnUrl = trim((string) $this->request->getPost('return_url'));
+        $crmBaseUrl = site_url('crm');
+        $redirectUrl = ($rawReturnUrl !== '' && str_starts_with($rawReturnUrl, $crmBaseUrl))
+            ? $rawReturnUrl
+            : $crmBaseUrl;
+        if (! str_contains($redirectUrl, '#')) {
+            $redirectUrl .= '#crm-lead-row-' . $id;
+        }
+
         $leadModel = new CrmLeadModel();
         $lead = $leadModel
             ->select('crm_leads.*, events.campus_id AS event_campus_id')
@@ -610,11 +900,19 @@ class CrmController extends BaseController
             ->find($id);
 
         if (! $lead) {
-            return redirect()->to(site_url('crm'))->with('error', 'Data calon pendaftar tidak ditemukan.');
+            if ($isAjax) {
+                return $this->jsonResponse(['ok' => false, 'message' => 'Data calon pendaftar tidak ditemukan.'], 404);
+            }
+
+            return redirect()->to($redirectUrl)->with('error', 'Data calon pendaftar tidak ditemukan.');
         }
 
         if (! $this->canManageLead($lead)) {
-            return redirect()->to(site_url('crm'))->with('error', 'Anda tidak memiliki akses ke data ini.');
+            if ($isAjax) {
+                return $this->jsonResponse(['ok' => false, 'message' => 'Anda tidak memiliki akses ke data ini.'], 403);
+            }
+
+            return redirect()->to($redirectUrl)->with('error', 'Anda tidak memiliki akses ke data ini.');
         }
 
         $payload = [
@@ -650,7 +948,11 @@ class CrmController extends BaseController
             if ($agentId > 0) {
                 $agent = (new CrmUserModel())->where('status', 'Active')->whereIn('role', ['Agent', 'Admin'])->find($agentId);
                 if (! $agent || ! $this->agentCanHandleCampus($agent, $this->leadCampusId($lead))) {
-                    return redirect()->to(site_url('crm'))->with('error', 'Agent hanya dapat diberi tugas dari kampus yang sama.');
+                    if ($isAjax) {
+                        return $this->jsonResponse(['ok' => false, 'message' => 'Agent hanya dapat diberi tugas dari kampus yang sama.'], 422);
+                    }
+
+                    return redirect()->to($redirectUrl)->with('error', 'Agent hanya dapat diberi tugas dari kampus yang sama.');
                 }
             }
             $payload['agent_id'] = $agentId > 0 ? $agentId : null;
@@ -662,14 +964,23 @@ class CrmController extends BaseController
             try {
                 $followUpImage = $this->storeFollowUpImage($uploadedFile, $id);
             } catch (\InvalidArgumentException $error) {
-                return redirect()->to(site_url('crm'))->with('error', $error->getMessage());
+                if ($isAjax) {
+                    return $this->jsonResponse(['ok' => false, 'message' => $error->getMessage()], 422);
+                }
+
+                return redirect()->to($redirectUrl)->with('error', $error->getMessage());
             }
         }
 
         $changedFields = $this->crmLeadChangedFields($lead, $payload);
         if (! $leadModel->update($id, $payload)) {
             $this->removeFollowUpImage($followUpImage);
-            return redirect()->to(site_url('crm'))->with('error', implode(' ', $leadModel->errors()) ?: 'Data calon pendaftar gagal diperbarui.');
+            $errMsg = implode(' ', $leadModel->errors()) ?: 'Data calon pendaftar gagal diperbarui.';
+            if ($isAjax) {
+                return $this->jsonResponse(['ok' => false, 'message' => $errMsg], 422);
+            }
+
+            return redirect()->to($redirectUrl)->with('error', $errMsg);
         }
         if ($changedFields !== [] || $followUpImage !== null) {
             $summary = $this->crmLeadLogSummary($changedFields, $lead, $payload);
@@ -679,7 +990,31 @@ class CrmController extends BaseController
             $this->logCrmLeadChange($lead, $payload, 'update', $summary, $followUpImage);
         }
 
-        return redirect()->to(site_url('crm'))->with('success', 'Data calon pendaftar berhasil diperbarui.');
+        if ($isAjax) {
+            $logsGrouped = $this->crmLeadLogsByLeadIds([$id], 12);
+            $logs = array_map(static function (array $log): array {
+                $log['image_url'] = ! empty($log['follow_up_image']) ? site_url('crm/logs/' . $log['id'] . '/image') : null;
+                $log['formatted_time'] = ! empty($log['created_at']) ? date('d M Y, H.i', strtotime((string) $log['created_at'])) : '-';
+
+                return $log;
+            }, $logsGrouped[$id] ?? []);
+
+            return $this->jsonResponse([
+                'ok' => true,
+                'message' => 'Hasil follow-up berhasil disimpan.',
+                'lead' => [
+                    'id' => $id,
+                    'stage' => $payload['stage'],
+                    'label' => $payload['label'] ?? '',
+                    'rejection_reason' => $payload['rejection_reason'] ?? '',
+                    'notes' => $payload['notes'] ?? '',
+                    'agent_id' => array_key_exists('agent_id', $payload) ? (int) ($payload['agent_id'] ?? 0) : (int) ($lead['agent_id'] ?? 0),
+                ],
+                'logs' => $logs,
+            ]);
+        }
+
+        return redirect()->to($redirectUrl)->with('success', 'Data calon pendaftar berhasil diperbarui.');
     }
 
     public function followUpImage(int $id)
@@ -1027,7 +1362,7 @@ class CrmController extends BaseController
         (new CrmLeadModel())->where('batch_id', $id)->delete();
         (new CrmUploadBatchModel())->delete($id);
 
-        return redirect()->to(site_url('crm'))->with('success', 'Batch upload dan datanya berhasil dihapus.');
+        return redirect()->to(site_url('crm/upload-history'))->with('success', 'Batch upload dan datanya berhasil dihapus.');
     }
 
     public function downloadDummyExcel()
@@ -1085,12 +1420,7 @@ class CrmController extends BaseController
                 ->groupEnd();
         }
 
-        foreach (['stage', 'label'] as $field) {
-            $value = trim((string) $this->request->getGet($field));
-            if ($value !== '') {
-                $builder->where('crm_leads.' . $field, $value);
-            }
-        }
+        $this->applyStageAndLabelFilters($builder);
 
         $school = trim((string) $this->request->getGet('school'));
         if ($school !== '') {
@@ -1146,14 +1476,72 @@ class CrmController extends BaseController
         }
     }
 
+    private function applyStageAndLabelFilters($builder): void
+    {
+        $stageFilter = trim((string) $this->request->getGet('stage'));
+        if ($stageFilter !== '') {
+            $builder->where('crm_leads.stage', $stageFilter);
+        }
+
+        $labelFilter = trim((string) $this->request->getGet('label'));
+        if ($labelFilter === '__empty__') {
+            $builder->groupStart()
+                ->where('crm_leads.label', null)
+                ->orWhere('crm_leads.label', '')
+                ->groupEnd();
+        } elseif ($labelFilter !== '') {
+            $builder->where('crm_leads.label', $labelFilter);
+        }
+    }
+
+    private function applyLeadSorting($builder, string $sort): void
+    {
+        switch ($sort) {
+            case 'oldest':
+                $builder->orderBy('crm_leads.id', 'ASC');
+                break;
+
+            case 'stage_asc':
+                $builder->orderBy(
+                    "CASE crm_leads.stage WHEN 'Tahap 1' THEN 1 WHEN 'Tahap 2' THEN 2 WHEN 'Tahap 3' THEN 3 ELSE 4 END",
+                    'ASC',
+                    false
+                )->orderBy('crm_leads.id', 'DESC');
+                break;
+
+            case 'stage_desc':
+                $builder->orderBy(
+                    "CASE crm_leads.stage WHEN 'Tahap 3' THEN 1 WHEN 'Tahap 2' THEN 2 WHEN 'Tahap 1' THEN 3 ELSE 4 END",
+                    'ASC',
+                    false
+                )->orderBy('crm_leads.id', 'DESC');
+                break;
+
+            case 'label_asc':
+                $builder->orderBy(
+                    "CASE crm_leads.label WHEN 'Closing' THEN 1 WHEN 'Minat/Tertarik' THEN 2 WHEN 'Ragu-ragu' THEN 3 WHEN 'Menolak' THEN 4 WHEN 'Tidak Merespon' THEN 5 ELSE 6 END",
+                    'ASC',
+                    false
+                )->orderBy('crm_leads.id', 'DESC');
+                break;
+
+            case 'label_desc':
+                $builder->orderBy(
+                    "CASE WHEN crm_leads.label IS NULL OR crm_leads.label = '' THEN 1 WHEN crm_leads.label = 'Tidak Merespon' THEN 2 WHEN crm_leads.label = 'Menolak' THEN 3 WHEN crm_leads.label = 'Ragu-ragu' THEN 4 WHEN crm_leads.label = 'Minat/Tertarik' THEN 5 WHEN crm_leads.label = 'Closing' THEN 6 ELSE 7 END",
+                    'ASC',
+                    false
+                )->orderBy('crm_leads.id', 'DESC');
+                break;
+
+            default:
+                $builder->orderBy('crm_leads.id', 'DESC');
+                break;
+        }
+    }
+
     private function applyAnalyticsFilters($builder): void
     {
-        foreach (['stage', 'label'] as $field) {
-            $value = trim((string) $this->request->getGet($field));
-            if ($value !== '') {
-                $builder->where('crm_leads.' . $field, $value);
-            }
-        }
+        $this->applyStageAndLabelFilters($builder);
 
         $campusScope = $this->currentCrmCampusId();
         $campusId = $campusScope ?? (int) $this->request->getGet('campus_id');
@@ -1222,6 +1610,7 @@ class CrmController extends BaseController
             'hesitant' => 0,
             'rejected' => 0,
             'no_response' => 0,
+            'unlabeled' => 0,
             'prospect_priority' => 0,
             'prospect_nurture' => 0,
         ];
@@ -1249,16 +1638,19 @@ class CrmController extends BaseController
                 $stats['stage3']++;
             }
 
-            if (($lead['label'] ?? '') === 'Closing') {
+            $leadLabel = trim((string) ($lead['label'] ?? ''));
+            if ($leadLabel === 'Closing') {
                 $stats['closing']++;
-            } elseif (($lead['label'] ?? '') === 'Minat/Tertarik') {
+            } elseif ($leadLabel === 'Minat/Tertarik') {
                 $stats['interested']++;
-            } elseif (($lead['label'] ?? '') === 'Ragu-ragu') {
+            } elseif ($leadLabel === 'Ragu-ragu') {
                 $stats['hesitant']++;
-            } elseif (($lead['label'] ?? '') === 'Menolak') {
+            } elseif ($leadLabel === 'Menolak') {
                 $stats['rejected']++;
-            } elseif (($lead['label'] ?? '') === 'Tidak Merespon') {
+            } elseif ($leadLabel === 'Tidak Merespon') {
                 $stats['no_response']++;
+            } else {
+                $stats['unlabeled']++;
             }
         }
 
@@ -1771,15 +2163,16 @@ class CrmController extends BaseController
         return $builder->findAll();
     }
 
-    private function crmUploadBatches(): array
+    private function crmUploadBatches(int $limit = 8): array
     {
         $builder = db_connect()
             ->table('crm_upload_batches')
-            ->select('crm_upload_batches.*, events.code AS event_code, events.title AS event_title, campuses.name AS campus_name')
+            ->select('crm_upload_batches.*, events.code AS event_code, events.title AS event_title, campuses.name AS campus_name, crm_users.full_name AS uploader_name')
             ->join('events', 'events.id = crm_upload_batches.event_id', 'left')
             ->join('campuses', 'campuses.id = events.campus_id', 'left')
+            ->join('crm_users', 'crm_users.id = crm_upload_batches.uploaded_by', 'left')
             ->orderBy('crm_upload_batches.uploaded_at', 'DESC')
-            ->limit(8);
+            ->limit(max(1, $limit));
 
         if ($this->currentCrmCampusId() !== null) {
             $builder->where('events.campus_id', $this->currentCrmCampusId());
@@ -1940,35 +2333,51 @@ class CrmController extends BaseController
 
     private function mapRawLeadRows(array $rawRows): array
     {
-        $headers = [];
-        $rows = [];
-
+        $nonEmptyRows = [];
         foreach ($rawRows as $values) {
             if (! is_array($values)) {
                 continue;
             }
-
             $nonEmptyCount = count(array_filter($values, static fn ($v): bool => trim((string) $v) !== ''));
-            if ($nonEmptyCount === 0) {
-                continue;
+            if ($nonEmptyCount > 0) {
+                $nonEmptyRows[] = $values;
+            }
+        }
+
+        if ($nonEmptyRows === []) {
+            return [];
+        }
+
+        // Pass 1: find the header row within the first 20 non-empty rows so banner/title rows above it are skipped cleanly
+        $headers = [];
+        $headerIndex = null;
+        $scanLimit = min(20, count($nonEmptyRows));
+        for ($i = 0; $i < $scanLimit; $i++) {
+            $candidateHeaders = $this->normalizeHeaders($nonEmptyRows[$i]);
+            if ($this->isLikelyLeadHeaderRow($candidateHeaders)) {
+                $headers = $candidateHeaders;
+                $headerIndex = $i;
+                break;
+            }
+        }
+
+        $rows = [];
+        if ($headerIndex !== null) {
+            for ($i = $headerIndex + 1, $total = count($nonEmptyRows); $i < $total; $i++) {
+                $mapped = $this->mapLeadRow($headers, $nonEmptyRows[$i]);
+                if ($mapped !== null) {
+                    $rows[] = $mapped;
+                }
             }
 
-            if ($headers === []) {
-                $candidateHeaders = $this->normalizeHeaders($values);
-                if ($this->isLikelyLeadHeaderRow($candidateHeaders)) {
-                    $headers = $candidateHeaders;
-                    continue;
-                }
-                $mappedPositional = $this->mapPositionalLeadRow($values);
-                if ($mappedPositional !== null) {
-                    $rows[] = $mappedPositional;
-                }
-                continue;
-            }
+            return $rows;
+        }
 
-            $mapped = $this->mapLeadRow($headers, $values);
-            if ($mapped !== null) {
-                $rows[] = $mapped;
+        // Pass 2 fallback: headerless file -> positional mapping
+        foreach ($nonEmptyRows as $values) {
+            $mappedPositional = $this->mapPositionalLeadRow($values);
+            if ($mappedPositional !== null) {
+                $rows[] = $mappedPositional;
             }
         }
 
@@ -2938,13 +3347,19 @@ class CrmController extends BaseController
         $currentCrmCampusId = $this->currentCrmCampusId();
 
         $leadModel = new CrmLeadModel();
+        $allowedSorts = ['latest', 'oldest', 'stage_asc', 'stage_desc', 'label_asc', 'label_desc'];
+        $sort = trim((string) $this->request->getGet('sort'));
+        if (! in_array($sort, $allowedSorts, true)) {
+            $sort = 'latest';
+        }
+
         $builder = $leadModel
             ->select('crm_leads.*, crm_users.full_name AS agent_name, crm_upload_batches.batch_code, events.code AS event_code, events.title AS event_title, campuses.name AS campus_name')
             ->join('crm_users', 'crm_users.id = crm_leads.agent_id', 'left')
             ->join('crm_upload_batches', 'crm_upload_batches.id = crm_leads.batch_id', 'left')
             ->join('events', 'events.id = crm_leads.event_id', 'left')
-            ->join('campuses', 'campuses.id = events.campus_id', 'left')
-            ->orderBy('crm_leads.id', 'DESC');
+            ->join('campuses', 'campuses.id = events.campus_id', 'left');
+        $this->applyLeadSorting($builder, $sort);
 
         if (! $isAdmin) {
             $builder->where('crm_leads.agent_id', $currentUserId);

@@ -27,6 +27,9 @@ Route::post('crm/register', [CrmController::class, 'storeRegistration'])->middle
 Route::get('crm/dummy-excel', [CrmController::class, 'downloadDummyExcel']);
 Route::prefix('crm')->middleware('crm.auth')->group(function (): void {
     Route::get('/', [CrmController::class, 'index']);
+    Route::get('upload', [CrmController::class, 'uploadPage']);
+    Route::get('upload-history', [CrmController::class, 'uploadHistoryPage']);
+    Route::get('users', [CrmController::class, 'usersPage']);
     Route::get('monitoring', [CrmController::class, 'agentMonitoring']);
     Route::get('export-excel', [CrmController::class, 'exportExcel']);
     Route::post('pmb-clusters', [CrmController::class, 'storeCrmPmbCluster']);

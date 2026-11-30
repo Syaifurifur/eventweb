@@ -31,11 +31,34 @@ $leadPageUrl = static function (int $page) use ($leadPagination): string {
 
     return site_url('crm?' . http_build_query($query));
 };
+$currentQueryForReturn = $leadPagination['query'] ?? [];
+if ((int) ($leadPagination['current'] ?? 1) > 1) {
+    $currentQueryForReturn['page'] = (int) $leadPagination['current'];
+}
+$currentListUrl = site_url('crm' . ($currentQueryForReturn !== [] ? '?' . http_build_query($currentQueryForReturn) : ''));
+
 $quickFilterUrl = static function (array $overrides) use ($filters): string {
-    $merged = array_merge($filters, $overrides);
+    $merged = array_merge($filters, ['page' => ''], $overrides);
     $merged = array_filter($merged, static fn ($v): bool => (string) $v !== '');
     return site_url('crm' . ($merged !== [] ? '?' . http_build_query($merged) : ''));
 };
+$toggleStageUrl = static fn (string $stageName): string =>
+    $quickFilterUrl([
+        'stage' => ($filters['stage'] ?? '') === $stageName ? '' : $stageName,
+        'unassigned' => '',
+        'prospect_priority' => '',
+    ]);
+$toggleLabelUrl = static fn (string $labelName): string =>
+    $quickFilterUrl([
+        'label' => ($filters['label'] ?? '') === $labelName ? '' : $labelName,
+        'unassigned' => '',
+        'prospect_priority' => '',
+    ]);
+$currentSort = (string) ($filters['sort'] ?? '');
+$stageSortNext = $currentSort === 'stage_asc' ? 'stage_desc' : ($currentSort === 'stage_desc' ? '' : 'stage_asc');
+$labelSortNext = $currentSort === 'label_asc' ? 'label_desc' : ($currentSort === 'label_desc' ? '' : 'label_asc');
+$stageSortIcon = $currentSort === 'stage_asc' ? '↑' : ($currentSort === 'stage_desc' ? '↓' : '↕');
+$labelSortIcon = $currentSort === 'label_asc' ? '↑' : ($currentSort === 'label_desc' ? '↓' : '↕');
 $crmLabels = [
     ['name' => 'Closing', 'class' => 'crm-label-closing', 'stat' => 'closing'],
     ['name' => 'Minat/Tertarik', 'class' => 'crm-label-green', 'stat' => 'interested'],
@@ -158,12 +181,57 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             color: #e2e8f0;
             line-height: 1.45;
         }
+        .crm-stage-card a.crm-stage-filter-link,
+        .crm-label-strip a.crm-label-filter-link {
+            text-decoration: none;
+            color: inherit;
+            border-radius: 10px;
+            padding: 8px 6px;
+            transition: background 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+            cursor: pointer;
+        }
+        .crm-label-strip a.crm-label-filter-link {
+            display: grid;
+            justify-items: center;
+            gap: 5px;
+        }
+        .crm-stage-card a.crm-stage-filter-link:hover,
+        .crm-label-strip a.crm-label-filter-link:hover {
+            background: rgba(15, 23, 42, 0.05);
+            transform: translateY(-1px);
+        }
+        .crm-stage-card a.crm-stage-filter-link.is-filter-active,
+        .crm-label-strip a.crm-label-filter-link.is-filter-active {
+            background: #eff6ff;
+            box-shadow: inset 0 0 0 2px #2563eb;
+        }
+        html.dark .crm-stage-card a.crm-stage-filter-link.is-filter-active,
+        html.dark .crm-label-strip a.crm-label-filter-link.is-filter-active {
+            background: rgba(37, 99, 235, 0.22);
+            box-shadow: inset 0 0 0 2px #60a5fa;
+        }
+        .crm-quick-filter-groups {
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            margin-bottom: 14px;
+        }
         .crm-quick-pills {
             display: flex;
             flex-wrap: wrap;
             align-items: center;
             gap: 8px;
-            margin-bottom: 14px;
+        }
+        .crm-quick-group-label {
+            font-size: 11.5px;
+            font-weight: 800;
+            color: #475569;
+            text-transform: uppercase;
+            letter-spacing: 0.03em;
+            margin-right: 2px;
+        }
+        html.dark .crm-quick-group-label {
+            color: #94a3b8;
         }
         .crm-quick-pill {
             display: inline-flex;
@@ -189,6 +257,39 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             color: #ffffff;
             border-color: #3b82f6;
         }
+        .crm-th-sort {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            color: inherit;
+            text-decoration: none;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+        .crm-th-sort:hover {
+            color: #2563eb;
+            text-decoration: underline;
+        }
+        .crm-th-sort.is-sorted {
+            color: #1d4ed8;
+        }
+        .crm-row-save-status {
+            display: block;
+            margin-top: 4px;
+            font-size: 10.5px;
+            font-weight: 700;
+            line-height: 1.2;
+            min-height: 12px;
+        }
+        .crm-row-save-status.is-saved {
+            color: #059669;
+        }
+        .crm-row-save-status.is-draft {
+            color: #d97706;
+        }
+        .crm-row-save-status.is-error {
+            color: #dc2626;
+        }
         .crm-wa-action-group {
             display: flex;
             flex-direction: column;
@@ -199,39 +300,42 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            gap: 6px;
-            background: linear-gradient(135deg, #25d366 0%, #128c7e 100%);
-            color: #ffffff !important;
-            border: none;
-            border-radius: 8px;
-            padding: 6px 10px;
-            font-size: 12px;
-            font-weight: 700;
+            gap: 4px;
+            background: #ffffff;
+            color: #334155 !important;
+            border: 1px solid #cbd5e1;
+            border-radius: 7px;
+            padding: 4px 8px;
+            font-size: 11.5px;
+            font-weight: 600;
             cursor: pointer;
             text-decoration: none;
-            box-shadow: 0 3px 8px rgba(37, 211, 102, 0.25);
+            box-shadow: none;
             transition: all 0.15s ease;
         }
         .crm-wa-workspace-btn:hover {
-            transform: translateY(-1px);
-            box-shadow: 0 5px 12px rgba(18, 140, 126, 0.35);
+            background: #f1f5f9;
+            border-color: #94a3b8;
         }
         .crm-wa-direct-link {
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            gap: 4px;
-            font-size: 11px;
-            color: #0f766e;
+            gap: 5px;
+            font-size: 12px;
+            color: #ffffff !important;
             text-decoration: none;
-            font-weight: 600;
-            padding: 2px 6px;
-            border-radius: 6px;
-            background: #f0fdf4;
-            border: 1px solid #bbf7d0;
+            font-weight: 700;
+            padding: 6px 10px;
+            border-radius: 8px;
+            background: linear-gradient(135deg, #25d366 0%, #128c7e 100%);
+            border: none;
+            box-shadow: 0 3px 8px rgba(37, 211, 102, 0.25);
+            transition: all 0.15s ease;
         }
         .crm-wa-direct-link:hover {
-            background: #dcfce7;
+            transform: translateY(-1px);
+            box-shadow: 0 5px 12px rgba(18, 140, 126, 0.35);
         }
         .crm-proof-cell {
             display: flex;
@@ -362,7 +466,7 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
         .crm-wa-body {
             flex: 1;
             display: grid;
-            grid-template-columns: 1.12fr 0.88fr;
+            grid-template-columns: 1.08fr 0.92fr;
             overflow: hidden;
         }
         @media (max-width: 960px) {
@@ -371,197 +475,59 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                 overflow-y: auto;
             }
         }
-        /* Left Column: WhatsApp Chat Room */
-        .crm-wa-chat-col {
+        /* Left Column: AI Chat Suggestions, Draft & Reply Analyzer */
+        .crm-wa-suggest-col {
             display: flex;
             flex-direction: column;
-            background: #efeae2;
+            background: #f8fafc;
             border-right: 1px solid #cbd5e1;
-            overflow: hidden;
+            overflow-y: auto;
+            padding: 16px;
+            gap: 14px;
         }
         .crm-wa-chat-subbar {
-            background: #f0f2f5;
-            padding: 8px 14px;
-            border-bottom: 1px solid #cbd5e1;
+            background: #ecfdf5;
+            padding: 8px 12px;
+            border: 1px solid #a7f3d0;
+            border-radius: 10px;
             display: flex;
             flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
             gap: 8px;
             font-size: 12px;
-            color: #334155;
-        }
-        .crm-wa-messages-stream {
-            flex: 1;
-            padding: 16px;
-            overflow-y: auto;
-            display: flex;
-            flex-direction: column;
-            gap: 10px;
-            background-image: radial-gradient(rgba(0,0,0,0.04) 1px, transparent 0);
-            background-size: 18px 18px;
-        }
-        .crm-wa-date-chip {
-            align-self: center;
-            background: #e2f3fb;
-            color: #0f172a;
-            font-size: 11px;
-            font-weight: 600;
-            padding: 4px 12px;
-            border-radius: 999px;
-            box-shadow: 0 1px 2px rgba(0,0,0,0.08);
-        }
-        .crm-wa-bubble {
-            max-width: 82%;
-            padding: 9px 12px 7px;
-            border-radius: 12px;
-            font-size: 13px;
-            line-height: 1.45;
-            position: relative;
-            box-shadow: 0 1px 2px rgba(15, 23, 42, 0.12);
-            word-wrap: break-word;
-            white-space: pre-wrap;
-        }
-        .crm-wa-bubble.is-agent {
-            align-self: flex-end;
-            background: #d9fdd3;
-            color: #111b21;
-            border-top-right-radius: 2px;
-        }
-        .crm-wa-bubble.is-student {
-            align-self: flex-start;
-            background: #ffffff;
-            color: #111b21;
-            border-top-left-radius: 2px;
-        }
-        .crm-wa-bubble-sender {
-            font-size: 10.5px;
-            font-weight: 700;
-            margin-bottom: 3px;
-            color: #075e54;
-        }
-        .crm-wa-bubble.is-student .crm-wa-bubble-sender {
-            color: #2563eb;
-        }
-        .crm-wa-bubble-meta {
-            display: flex;
-            align-items: center;
-            justify-content: flex-end;
-            gap: 4px;
-            font-size: 10px;
-            color: #64748b;
-            margin-top: 4px;
-        }
-        .crm-wa-composer {
-            background: #f0f2f5;
-            padding: 12px 14px;
-            border-top: 1px solid #cbd5e1;
-            display: flex;
-            flex-direction: column;
-            gap: 8px;
-        }
-        .crm-wa-mode-tabs {
-            display: flex;
-            align-items: center;
-            justify-content: space-between;
-            gap: 8px;
-            flex-wrap: wrap;
-        }
-        .crm-wa-sender-switch {
-            display: inline-flex;
-            background: #e2e8f0;
-            padding: 3px;
-            border-radius: 8px;
-            gap: 3px;
-        }
-        .crm-wa-sender-switch button {
-            border: none;
-            background: transparent;
-            padding: 5px 10px;
-            border-radius: 6px;
-            font-size: 11.5px;
-            font-weight: 700;
-            color: #475569;
-            cursor: pointer;
-        }
-        .crm-wa-sender-switch button.is-active {
-            background: #ffffff;
-            color: #0f172a;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.1);
-        }
-        .crm-wa-input-row {
-            display: flex;
-            gap: 8px;
-            align-items: flex-end;
+            color: #065f46;
         }
         .crm-wa-textarea {
-            flex: 1;
+            width: 100%;
             border: 1px solid #cbd5e1;
             border-radius: 10px;
             padding: 9px 12px;
             font-size: 13px;
             font-family: inherit;
             resize: vertical;
-            min-height: 62px;
-            max-height: 140px;
+            min-height: 90px;
+            max-height: 200px;
             background: #ffffff;
             color: #0f172a;
-        }
-        .crm-wa-send-btns {
-            display: flex;
-            flex-direction: column;
-            gap: 5px;
         }
         .crm-wa-btn-send-wa {
             background: #128c7e;
             color: #ffffff;
             border: none;
             border-radius: 8px;
-            padding: 8px 12px;
-            font-size: 12px;
+            padding: 8px 14px;
+            font-size: 12.5px;
             font-weight: 700;
             cursor: pointer;
             white-space: nowrap;
+            text-decoration: none;
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
         }
         .crm-wa-btn-send-wa:hover {
             background: #075e54;
-        }
-        .crm-wa-btn-log-only {
-            background: #ffffff;
-            color: #334155;
-            border: 1px solid #cbd5e1;
-            border-radius: 8px;
-            padding: 6px 10px;
-            font-size: 11.5px;
-            font-weight: 600;
-            cursor: pointer;
-            white-space: nowrap;
-        }
-        .crm-wa-capture-bar {
-            display: flex;
-            flex-wrap: wrap;
-            align-items: center;
-            justify-content: space-between;
-            gap: 6px;
-            padding-top: 6px;
-            border-top: 1px dashed #cbd5e1;
-        }
-        .crm-wa-capture-btn {
-            display: inline-flex;
-            align-items: center;
-            gap: 6px;
-            background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
-            color: #ffffff;
-            border: none;
-            border-radius: 8px;
-            padding: 7px 12px;
-            font-size: 12px;
-            font-weight: 700;
-            cursor: pointer;
-            box-shadow: 0 3px 8px rgba(37, 99, 235, 0.25);
-        }
-        .crm-wa-capture-btn:hover {
-            filter: brightness(1.07);
         }
         .crm-wa-secondary-btn {
             display: inline-flex;
@@ -571,10 +537,13 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             color: #334155;
             border: 1px solid #cbd5e1;
             border-radius: 8px;
-            padding: 6px 10px;
-            font-size: 11.5px;
+            padding: 7px 12px;
+            font-size: 12px;
             font-weight: 600;
             cursor: pointer;
+        }
+        .crm-wa-secondary-btn:hover {
+            background: #f1f5f9;
         }
 
         /* Right Column: AI Assistant & CRM Status Updater */
@@ -702,35 +671,7 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
         }
     </style>
 
-    <?php if (session('impersonator')): ?>
-        <div style="background:linear-gradient(90deg, #4f46e5, #7c3aed); color:#ffffff; padding:10px 20px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; font-size:13px; box-shadow:0 2px 10px rgba(79,70,229,0.28);">
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <span style="font-weight:700;">Mode Impersonate Super Admin (CRM):</span>
-                <span>Masuk sebagai <strong><?= esc(session('user.name')) ?></strong> (<?= esc(session('user.role')) ?>)</span>
-                <span style="opacity:0.85; font-size:12px;">&bull; Akun Asli: <strong><?= esc(session('impersonator.name')) ?></strong></span>
-            </div>
-            <a href="<?= site_url('impersonate/leave') ?>" style="display:inline-flex; align-items:center; gap:6px; background:#ffffff; color:#4f46e5; font-weight:700; font-size:12px; padding:5px 12px; border-radius:6px; text-decoration:none;">
-                Keluar dari Mode Impersonate
-            </a>
-        </div>
-    <?php endif; ?>
-
-    <header class="crm-topbar">
-        <a class="crm-brand" href="<?= site_url('crm') ?>">
-            <img class="crm-brand-logo" src="<?= base_url('assets/img/eventhub-mark.png') ?>" alt="EventHub">
-            CRM WhatsApp & AI Workspace
-        </a>
-        <nav class="crm-nav" aria-label="Navigasi CRM">
-            <span><?= esc($currentUser['name'] ?? 'Agent') ?></span>
-            <a href="<?= site_url('laporan-crm') ?>">Laporan CRM</a>
-            <a href="<?= site_url('crm/monitoring') ?>">Monitoring Agent</a>
-            <a href="<?= site_url('dashboard') ?>">Dashboard</a>
-            <form action="<?= site_url('crm/logout') ?>" method="post" class="inline-form">
-                <?= csrf_field() ?>
-                <button type="submit">Logout</button>
-            </form>
-        </nav>
-    </header>
+    @include('components.crm_topbar', ['crmActivePage' => 'crm', 'currentUser' => $currentUser, 'isAdmin' => $isAdmin])
 
     <main class="crm-content">
         <?php if (session('success')): ?>
@@ -744,13 +685,13 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
         <section class="crm-ai-copilot-banner" aria-label="AI CRM Copilot">
             <div class="crm-ai-copilot-top">
                 <div>
-                    <span class="crm-ai-badge">✨ Gemini AI CRM Copilot & WhatsApp Workspace Aktif</span>
+                    <span class="crm-ai-badge">✨ Gemini AI CRM Copilot &amp; Saran Chat WhatsApp Aktif</span>
                     <h2 class="crm-ai-copilot-title" id="crm-ai-headline">
                         Total <?= esc((string) ($stats['total'] ?? 0)) ?> Leads (Konversi Closing <?= esc((string) $convPct) ?>%) —
                         <?= esc((string) $warmTotal) ?> Prospek Hangat Siap Follow-Up WhatsApp Hari Ini
                     </h2>
                     <p class="crm-ai-copilot-sub" id="crm-ai-subtext">
-                        Klik tombol <strong>"💬 Chat WA & AI"</strong> pada baris siswa untuk langsung chat dari aplikasi, membuat script WA otomatis dengan AI, menganalisis balasan siswa, dan menyimpan tangkapan gambar bukti chat ke CRM dalam 1 klik.
+                        Klik tombol <strong>"✨ Saran Chat &amp; WA"</strong> pada baris siswa untuk membuat saran pesan WhatsApp otomatis dengan AI, menganalisis balasan siswa, mengirim langsung ke WhatsApp, dan mengunggah bukti screenshot follow-up.
                     </p>
                 </div>
                 <div class="crm-ai-copilot-controls">
@@ -767,13 +708,13 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             </div>
             <div class="crm-ai-insight-panel" id="crm-ai-insight-cards">
                 <div class="crm-ai-priority-card">
-                    <strong>🔥 Quick Wins (Prospek Hangat):</strong> Terdapat <strong><?= esc((string) ($stats['interested'] ?? 0)) ?> Minat/Tertarik</strong> & <strong><?= esc((string) ($stats['hesitant'] ?? 0)) ?> Ragu-ragu</strong>. Gunakan generator pesan AI "Info Beasiswa & Promo" di ruang chat WA.
+                    <strong>🔥 Quick Wins (Prospek Hangat):</strong> Terdapat <strong><?= esc((string) ($stats['interested'] ?? 0)) ?> Minat/Tertarik</strong> &amp; <strong><?= esc((string) ($stats['hesitant'] ?? 0)) ?> Ragu-ragu</strong>. Gunakan generator Saran Chat AI "Info Beasiswa &amp; Promo".
                 </div>
                 <div class="crm-ai-priority-card">
-                    <strong>⚡ Eksekusi Tahap 1 (Fresh Leads):</strong> Terdapat <strong><?= esc((string) ($stats['stage1'] ?? 0)) ?> data Fresh</strong> dan <strong><?= esc((string) ($stats['no_response'] ?? 0)) ?> Tidak Merespon</strong>. Lakukan sapaan personal menyebutkan nama sekolah & event.
+                    <strong>⚡ Eksekusi Tahap 1 (Fresh Leads):</strong> Terdapat <strong><?= esc((string) ($stats['stage1'] ?? 0)) ?> data Fresh</strong> dan <strong><?= esc((string) ($stats['no_response'] ?? 0)) ?> Tidak Merespon</strong>. Lakukan sapaan personal menyebutkan nama sekolah &amp; event.
                 </div>
                 <div class="crm-ai-priority-card">
-                    <strong>📸 Bukti Gambar Otomatis:</strong> Setiap selesai chat di Workspace, klik <strong>"Simpan Chat Jadi Gambar Bukti CRM"</strong> atau tekan <strong>Ctrl+V</strong> untuk langsung menyimpan screenshot ke kolom Bukti Follow Up.
+                    <strong>📸 Upload Bukti Screenshot Cepat:</strong> Di panel <strong>Saran Chat &amp; WA</strong>, cukup tekan <strong>Ctrl+V</strong> atau pilih file JPG/PNG untuk langsung menyimpan bukti follow-up WhatsApp.
                 </div>
             </div>
         </section>
@@ -844,73 +785,117 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                 <i>AG</i>
             </article>
             <article class="crm-stage-card">
-                <div>
+                <a href="<?= esc($toggleStageUrl('Tahap 1')) ?>" class="crm-stage-filter-link <?= ($filters['stage'] ?? '') === 'Tahap 1' ? 'is-filter-active' : '' ?>" title="Filter Tahap 1">
                     <span>Tahap 1</span>
                     <strong class="crm-blue"><?= esc((string) ($stats['stage1'] ?? 0)) ?></strong>
                     <small>Fresh Data</small>
-                </div>
-                <div>
+                </a>
+                <a href="<?= esc($toggleStageUrl('Tahap 2')) ?>" class="crm-stage-filter-link <?= ($filters['stage'] ?? '') === 'Tahap 2' ? 'is-filter-active' : '' ?>" title="Filter Tahap 2">
                     <span>Tahap 2</span>
                     <strong class="crm-amber"><?= esc((string) ($stats['stage2'] ?? 0)) ?></strong>
                     <small>Sudah Respon</small>
-                </div>
-                <div>
+                </a>
+                <a href="<?= esc($toggleStageUrl('Tahap 3')) ?>" class="crm-stage-filter-link <?= ($filters['stage'] ?? '') === 'Tahap 3' ? 'is-filter-active' : '' ?>" title="Filter Tahap 3">
                     <span>Tahap 3</span>
                     <strong class="crm-green"><?= esc((string) ($stats['stage3'] ?? 0)) ?></strong>
                     <small>Tahap Lanjut</small>
-                </div>
+                </a>
             </article>
         </section>
 
         <section class="crm-label-strip">
             <?php foreach ($crmLabels as $label): ?>
-                <div>
+                <a href="<?= esc($toggleLabelUrl($label['name'])) ?>" class="crm-label-filter-link <?= ($filters['label'] ?? '') === $label['name'] ? 'is-filter-active' : '' ?>" title="Filter Label <?= esc($label['name'], 'attr') ?>">
                     <span class="crm-label-badge <?= esc($label['class']) ?>"><?= esc($label['name']) ?></span>
                     <strong><?= esc((string) ($stats[$label['stat']] ?? 0)) ?></strong>
-                </div>
+                </a>
             <?php endforeach; ?>
         </section>
 
-        <!-- Quick Filter Pills for Fast Workflow -->
-        <nav class="crm-quick-pills" aria-label="Filter Cepat CRM">
-            <a class="crm-quick-pill <?= ($filters['stage'] ?? '') === '' && ($filters['label'] ?? '') === '' && ($filters['unassigned'] ?? '') === '' && ($filters['prospect_priority'] ?? '') === '' ? 'is-active' : '' ?>" href="<?= esc($quickFilterUrl(['stage' => '', 'label' => '', 'unassigned' => '', 'prospect_priority' => ''])) ?>">
-                📋 Semua Data (<?= esc((string) ($stats['total'] ?? 0)) ?>)
-            </a>
-            <a class="crm-quick-pill <?= ($filters['prospect_priority'] ?? '') === 'priority' ? 'is-active' : '' ?>" href="<?= esc($quickFilterUrl(['prospect_priority' => 'priority', 'stage' => '', 'label' => '', 'unassigned' => ''])) ?>" style="<?= ($filters['prospect_priority'] ?? '') === 'priority' ? 'background:#d97706; color:#ffffff; border-color:#b45309;' : 'background:#fffbeb; color:#b45309; border-color:#f59e0b;' ?> font-weight:800;">
-                ⭐ Prospek Prioritas (Chat di Awal) (<?= esc((string) ($stats['prospect_priority'] ?? 0)) ?>)
-            </a>
-            <a class="crm-quick-pill <?= ($filters['prospect_priority'] ?? '') === 'nurture' ? 'is-active' : '' ?>" href="<?= esc($quickFilterUrl(['prospect_priority' => 'nurture', 'stage' => '', 'label' => '', 'unassigned' => ''])) ?>" style="<?= ($filters['prospect_priority'] ?? '') === 'nurture' ? 'background:#475569; color:#ffffff; border-color:#334155;' : 'background:#f8fafc; color:#475569; border-color:#cbd5e1;' ?> font-weight:700;">
-                🕒 Follow-up Lanjutan (Setelah Prospek) (<?= esc((string) ($stats['prospect_nurture'] ?? 0)) ?>)
-            </a>
-            <a class="crm-quick-pill <?= ($filters['stage'] ?? '') === 'Tahap 1' && ($filters['prospect_priority'] ?? '') === '' ? 'is-active' : '' ?>" href="<?= esc($quickFilterUrl(['stage' => 'Tahap 1', 'label' => '', 'unassigned' => '', 'prospect_priority' => ''])) ?>">
-                ⚡ Fresh Tahap 1 (<?= esc((string) ($stats['stage1'] ?? 0)) ?>)
-            </a>
-            <a class="crm-quick-pill <?= ($filters['label'] ?? '') === 'Minat/Tertarik' ? 'is-active' : '' ?>" href="<?= esc($quickFilterUrl(['stage' => '', 'label' => 'Minat/Tertarik', 'unassigned' => '', 'prospect_priority' => ''])) ?>">
-                🔥 Minat/Tertarik (<?= esc((string) ($stats['interested'] ?? 0)) ?>)
-            </a>
-            <a class="crm-quick-pill <?= ($filters['label'] ?? '') === 'Ragu-ragu' ? 'is-active' : '' ?>" href="<?= esc($quickFilterUrl(['stage' => '', 'label' => 'Ragu-ragu', 'unassigned' => '', 'prospect_priority' => ''])) ?>">
-                🤔 Ragu-ragu (<?= esc((string) ($stats['hesitant'] ?? 0)) ?>)
-            </a>
-            <a class="crm-quick-pill <?= ($filters['label'] ?? '') === 'Tidak Merespon' ? 'is-active' : '' ?>" href="<?= esc($quickFilterUrl(['stage' => '', 'label' => 'Tidak Merespon', 'unassigned' => '', 'prospect_priority' => ''])) ?>">
-                🔕 Tidak Merespon (<?= esc((string) ($stats['no_response'] ?? 0)) ?>)
-            </a>
-            <a class="crm-quick-pill <?= ($filters['label'] ?? '') === 'Closing' ? 'is-active' : '' ?>" href="<?= esc($quickFilterUrl(['stage' => '', 'label' => 'Closing', 'unassigned' => '', 'prospect_priority' => ''])) ?>">
-                ✅ Closing (<?= esc((string) ($stats['closing'] ?? 0)) ?>)
-            </a>
-            <?php if ($isAdmin): ?>
-                <a class="crm-quick-pill <?= ($filters['unassigned'] ?? '') === '1' ? 'is-active' : '' ?>" href="<?= esc($quickFilterUrl(['stage' => '', 'label' => '', 'unassigned' => '1', 'prospect_priority' => ''])) ?>">
-                    ⏳ Belum Assign (<?= esc((string) ($stats['unassigned'] ?? 0)) ?>)
+        <!-- Short Filter Bar: Prioritas, Tahapan & Label (bisa dikombinasikan) -->
+        <div class="crm-quick-filter-groups">
+            <nav class="crm-quick-pills" aria-label="Filter Cepat Prioritas & Tahapan CRM">
+                <a class="crm-quick-pill <?= ($filters['stage'] ?? '') === '' && ($filters['label'] ?? '') === '' && ($filters['unassigned'] ?? '') === '' && ($filters['prospect_priority'] ?? '') === '' ? 'is-active' : '' ?>" href="<?= esc($quickFilterUrl(['stage' => '', 'label' => '', 'unassigned' => '', 'prospect_priority' => ''])) ?>">
+                    📋 Semua Data (<?= esc((string) ($stats['total'] ?? 0)) ?>)
                 </a>
-            <?php endif; ?>
-        </nav>
+                <a class="crm-quick-pill <?= ($filters['prospect_priority'] ?? '') === 'priority' ? 'is-active' : '' ?>" href="<?= esc($quickFilterUrl(['prospect_priority' => ($filters['prospect_priority'] ?? '') === 'priority' ? '' : 'priority', 'unassigned' => ''])) ?>" style="<?= ($filters['prospect_priority'] ?? '') === 'priority' ? 'background:#d97706; color:#ffffff; border-color:#b45309;' : 'background:#fffbeb; color:#b45309; border-color:#f59e0b;' ?> font-weight:800;">
+                    ⭐ Prospek Prioritas (<?= esc((string) ($stats['prospect_priority'] ?? 0)) ?>)
+                </a>
+                <a class="crm-quick-pill <?= ($filters['prospect_priority'] ?? '') === 'nurture' ? 'is-active' : '' ?>" href="<?= esc($quickFilterUrl(['prospect_priority' => ($filters['prospect_priority'] ?? '') === 'nurture' ? '' : 'nurture', 'unassigned' => ''])) ?>" style="<?= ($filters['prospect_priority'] ?? '') === 'nurture' ? 'background:#475569; color:#ffffff; border-color:#334155;' : 'background:#f8fafc; color:#475569; border-color:#cbd5e1;' ?> font-weight:700;">
+                    🕒 Follow-up Lanjutan (<?= esc((string) ($stats['prospect_nurture'] ?? 0)) ?>)
+                </a>
+                <span class="crm-quick-group-label">| Tahapan:</span>
+                <a class="crm-quick-pill <?= ($filters['stage'] ?? '') === 'Tahap 1' ? 'is-active' : '' ?>" href="<?= esc($toggleStageUrl('Tahap 1')) ?>">
+                    ⚡ Tahap 1 (<?= esc((string) ($stats['stage1'] ?? 0)) ?>)
+                </a>
+                <a class="crm-quick-pill <?= ($filters['stage'] ?? '') === 'Tahap 2' ? 'is-active' : '' ?>" href="<?= esc($toggleStageUrl('Tahap 2')) ?>">
+                    💬 Tahap 2 (<?= esc((string) ($stats['stage2'] ?? 0)) ?>)
+                </a>
+                <a class="crm-quick-pill <?= ($filters['stage'] ?? '') === 'Tahap 3' ? 'is-active' : '' ?>" href="<?= esc($toggleStageUrl('Tahap 3')) ?>">
+                    🎯 Tahap 3 (<?= esc((string) ($stats['stage3'] ?? 0)) ?>)
+                </a>
+                <?php if ($isAdmin): ?>
+                    <a class="crm-quick-pill <?= ($filters['unassigned'] ?? '') === '1' ? 'is-active' : '' ?>" href="<?= esc($quickFilterUrl(['unassigned' => ($filters['unassigned'] ?? '') === '1' ? '' : '1'])) ?>">
+                        ⏳ Belum Assign (<?= esc((string) ($stats['unassigned'] ?? 0)) ?>)
+                    </a>
+                <?php endif; ?>
+            </nav>
+
+            <nav class="crm-quick-pills" aria-label="Filter Cepat Label CRM">
+                <span class="crm-quick-group-label">🏷️ Short Filter Label:</span>
+                <a class="crm-quick-pill <?= ($filters['label'] ?? '') === 'Closing' ? 'is-active' : '' ?>" href="<?= esc($toggleLabelUrl('Closing')) ?>">
+                    ✅ Closing (<?= esc((string) ($stats['closing'] ?? 0)) ?>)
+                </a>
+                <a class="crm-quick-pill <?= ($filters['label'] ?? '') === 'Minat/Tertarik' ? 'is-active' : '' ?>" href="<?= esc($toggleLabelUrl('Minat/Tertarik')) ?>">
+                    🔥 Minat/Tertarik (<?= esc((string) ($stats['interested'] ?? 0)) ?>)
+                </a>
+                <a class="crm-quick-pill <?= ($filters['label'] ?? '') === 'Ragu-ragu' ? 'is-active' : '' ?>" href="<?= esc($toggleLabelUrl('Ragu-ragu')) ?>">
+                    🤔 Ragu-ragu (<?= esc((string) ($stats['hesitant'] ?? 0)) ?>)
+                </a>
+                <a class="crm-quick-pill <?= ($filters['label'] ?? '') === 'Menolak' ? 'is-active' : '' ?>" href="<?= esc($toggleLabelUrl('Menolak')) ?>">
+                    ❌ Menolak (<?= esc((string) ($stats['rejected'] ?? 0)) ?>)
+                </a>
+                <a class="crm-quick-pill <?= ($filters['label'] ?? '') === 'Tidak Merespon' ? 'is-active' : '' ?>" href="<?= esc($toggleLabelUrl('Tidak Merespon')) ?>">
+                    🔕 Tidak Merespon (<?= esc((string) ($stats['no_response'] ?? 0)) ?>)
+                </a>
+                <a class="crm-quick-pill <?= ($filters['label'] ?? '') === '__empty__' ? 'is-active' : '' ?>" href="<?= esc($toggleLabelUrl('__empty__')) ?>">
+                    ⚪ Belum Ada Label (<?= esc((string) ($stats['unlabeled'] ?? 0)) ?>)
+                </a>
+                <?php if (($filters['stage'] ?? '') !== '' || ($filters['label'] ?? '') !== ''): ?>
+                    <a class="crm-quick-pill" href="<?= esc($quickFilterUrl(['stage' => '', 'label' => ''])) ?>" style="background:#fef2f2; color:#b91c1c; border-color:#fecaca;">
+                        ✕ Reset Tahap &amp; Label
+                    </a>
+                <?php endif; ?>
+            </nav>
+        </div>
+
+        <?php if ($isAdmin): ?>
+            <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; background:var(--surface, #ffffff); border:1px solid var(--line, #e2e8f0); border-radius:12px; padding:12px 16px; margin-bottom:16px; box-shadow:0 2px 6px rgba(15,23,42,0.04);">
+                <div style="font-size:13px; font-weight:700; color:var(--ink, #1e293b); display:flex; align-items:center; gap:6px;">
+                    <span>🛠️ Menu Pengelolaan Data &amp; User CRM:</span>
+                    <span style="font-size:12px; font-weight:500; color:#64748b;">Klik tombol untuk membuka halaman khusus modifikasi</span>
+                </div>
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <a href="<?= site_url('crm/upload' . ($selectedPmbPeriod !== 'all' ? '?pmb_period=' . urlencode($selectedPmbPeriod) : '')) ?>" class="primary-button compact-button" style="background:#188a53; border-color:#188a53; font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+                        📤 Upload Data Excel
+                    </a>
+                    <a href="<?= site_url('crm/upload-history') ?>" class="ghost-button compact-button" style="font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+                        📜 Riwayat Upload (<?= esc((string) ($batchCount ?? count($batches))) ?>)
+                    </a>
+                    <a href="<?= site_url('crm/users') ?>" class="ghost-button compact-button" style="font-weight:700; display:inline-flex; align-items:center; gap:6px;">
+                        👥 Manajemen User (<?= esc((string) ($userCount ?? count($users))) ?>)
+                    </a>
+                </div>
+            </div>
+        <?php endif; ?>
 
         <div class="crm-main-grid">
             <section class="crm-board">
                 <div class="crm-board-header">
-                    <h2>Data Siswa CRM & WhatsApp Workspace</h2>
+                    <h2>Data Siswa CRM &amp; Follow-Up WhatsApp</h2>
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                         <a href="<?= site_url('crm/export-excel?' . http_build_query($leadPagination['query'] ?? [])) ?>" class="primary-button compact-button" style="background:linear-gradient(135deg, #10b981, #059669); border-color:#059669; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; gap:6px;">
-                            📥 Download Excel CRM
+                            📥 Download Excel CRM (<?= esc((string) $leadPagination['total']) ?>)
                         </a>
                         <?php if ($isAdmin): ?>
                             <div class="crm-board-actions">
@@ -969,9 +954,18 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                     </select>
                     <select class="control" name="label">
                         <option value="">Semua Label</option>
+                        <option value="__empty__" <?= ($filters['label'] ?? '') === '__empty__' ? 'selected' : '' ?>>Belum Ada Label</option>
                         <?php foreach ($crmLabels as $label): ?>
                             <option value="<?= esc($label['name']) ?>" <?= ($filters['label'] ?? '') === $label['name'] ? 'selected' : '' ?>><?= esc($label['name']) ?></option>
                         <?php endforeach; ?>
+                    </select>
+                    <select class="control" name="sort" aria-label="Urutkan Data">
+                        <option value="">Urutkan: Terbaru</option>
+                        <option value="oldest" <?= ($filters['sort'] ?? '') === 'oldest' ? 'selected' : '' ?>>Urutkan: Terlama</option>
+                        <option value="stage_asc" <?= ($filters['sort'] ?? '') === 'stage_asc' ? 'selected' : '' ?>>Tahapan: 1 → 3</option>
+                        <option value="stage_desc" <?= ($filters['sort'] ?? '') === 'stage_desc' ? 'selected' : '' ?>>Tahapan: 3 → 1</option>
+                        <option value="label_asc" <?= ($filters['sort'] ?? '') === 'label_asc' ? 'selected' : '' ?>>Label: Closing → Kosong</option>
+                        <option value="label_desc" <?= ($filters['sort'] ?? '') === 'label_desc' ? 'selected' : '' ?>>Label: Kosong → Closing</option>
                     </select>
                     <?php if ($isAdmin): ?>
                         <select class="control" name="agent_id">
@@ -1004,20 +998,12 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                     <div class="crm-filter-actions">
                         <button class="primary-button compact-button" type="submit">Filter</button>
                         <a class="ghost-button compact-button" href="<?= site_url('crm') ?>">Reset</a>
-                        <a class="ghost-button compact-button" href="<?= site_url('crm/export-excel?' . http_build_query($leadPagination['query'] ?? [])) ?>" style="background:#ecfdf5; color:#065f46; border-color:#a7f3d0; font-weight:700;" title="Unduh data Excel sesuai filter yang aktif">
-                            📥 Download Excel
-                        </a>
                     </div>
                 </form>
 
                 <div class="report-table-summary crm-table-summary">
                     <span><?= esc((string) $leadPagination['from']) ?>-<?= esc((string) $leadPagination['to']) ?> dari <?= esc((string) $leadPagination['total']) ?> data siswa CRM</span>
-                    <div style="display:flex; align-items:center; gap:12px;">
-                        <a href="<?= site_url('crm/export-excel?' . http_build_query($leadPagination['query'] ?? [])) ?>" style="color:#059669; font-weight:700; text-decoration:none; font-size:12px; display:inline-flex; align-items:center; gap:4px;">
-                            📥 Unduh Excel (<?= esc((string) $leadPagination['total']) ?> Data)
-                        </a>
-                        <span>Klik <strong>"💬 Chat WA & AI"</strong> untuk chat langsung & simpan bukti</span>
-                    </div>
+                    <span>Klik nomor WA untuk chat atau <strong>"✨ Saran Chat AI"</strong> untuk menyalin pesan</span>
                 </div>
 
                 <div class="crm-table-wrap">
@@ -1029,11 +1015,21 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                                 <?php endif; ?>
                                 <th>Nama Siswa</th>
                                 <th>Asal Sekolah</th>
-                                <th>WhatsApp & AI Chat</th>
+                                <th>WhatsApp &amp; Saran Chat</th>
                                 <th>Event</th>
                                 <th>Kampus</th>
-                                <th>Tahap</th>
-                                <th>Label</th>
+                                <th>
+                                    <a class="crm-th-sort <?= str_starts_with($currentSort, 'stage_') ? 'is-sorted' : '' ?>" href="<?= esc($quickFilterUrl(['sort' => $stageSortNext])) ?>" title="Urutkan berdasarkan Tahapan">
+                                        <span>Tahap</span>
+                                        <span><?= esc($stageSortIcon) ?></span>
+                                    </a>
+                                </th>
+                                <th>
+                                    <a class="crm-th-sort <?= str_starts_with($currentSort, 'label_') ? 'is-sorted' : '' ?>" href="<?= esc($quickFilterUrl(['sort' => $labelSortNext])) ?>" title="Urutkan berdasarkan Label">
+                                        <span>Label</span>
+                                        <span><?= esc($labelSortIcon) ?></span>
+                                    </a>
+                                </th>
                                 <th>Alasan/Keterangan</th>
                                 <th>Agent</th>
                                 <th>Bukti Follow Up (Gambar)</th>
@@ -1107,14 +1103,6 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                                     ?>
                                     <td>
                                         <div class="crm-wa-action-group">
-                                            <button
-                                                type="button"
-                                                class="crm-wa-workspace-btn"
-                                                data-open-wa-workspace="<?= esc((string) $lead['id'], 'attr') ?>"
-                                                title="Buka Ruang Chat WhatsApp & AI Assistant di Aplikasi"
-                                            >
-                                                <span>💬 Chat WA & AI</span>
-                                            </button>
                                             <?php if ($whatsappLinkNumber !== ''): ?>
                                                 <a
                                                     class="crm-wa-direct-link"
@@ -1128,6 +1116,14 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                                             <?php else: ?>
                                                 <small style="color:#94a3b8;text-align:center;">No WA belum diisi</small>
                                             <?php endif; ?>
+                                            <button
+                                                type="button"
+                                                class="crm-wa-workspace-btn"
+                                                data-open-wa-workspace="<?= esc((string) $lead['id'], 'attr') ?>"
+                                                title="Buka Saran Chat AI (Salin Pesan)"
+                                            >
+                                                <span>✨ Saran Chat AI</span>
+                                            </button>
                                         </div>
                                     </td>
                                     <td>
@@ -1200,9 +1196,8 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                                                 type="button"
                                                 class="crm-proof-capture-btn"
                                                 data-open-wa-workspace="<?= esc((string) $lead['id'], 'attr') ?>"
-                                                data-focus-capture="1"
                                             >
-                                                📸 Simpan Gambar Chat
+                                                📎 Bukti / Update
                                             </button>
                                             <label class="crm-follow-up-upload" style="margin-top:2px;">
                                                 <span>Upload File JPG/PNG</span>
@@ -1219,8 +1214,10 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                                     <td>
                                         <form id="<?= esc($leadFormId) ?>" action="<?= site_url('crm/leads/' . $lead['id'] . '/update') ?>" method="post" enctype="multipart/form-data" class="crm-row-action">
                                             <?= csrf_field() ?>
+                                            <input type="hidden" name="return_url" value="<?= esc($currentListUrl, 'attr') ?>">
                                             <input type="hidden" name="notes" id="crm-row-notes-<?= esc((string) $lead['id'], 'attr') ?>" value="<?= esc($lead['notes'] ?? '', 'attr') ?>">
                                             <button class="crm-icon-action crm-save" type="submit" aria-label="Simpan">OK</button>
+                                            <span class="crm-row-save-status" id="crm-row-save-status-<?= esc((string) $lead['id'], 'attr') ?>"></span>
                                         </form>
                                         <?php if ($isAdmin): ?>
                                             <form action="<?= site_url('crm/leads/' . $lead['id'] . '/delete') ?>" method="post" class="crm-row-action">
@@ -1296,125 +1293,10 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                     </nav>
                 <?php endif; ?>
             </section>
-
-            <aside class="crm-side">
-                <?php if ($isAdmin): ?>
-                    <section class="crm-side-card">
-                        <h2>Upload Data Excel</h2>
-                        <?php
-                            $selectedUploadEvent = null;
-                            foreach ($events as $event) {
-                                if ((string) ($filters['event_id'] ?? '') === (string) $event['id']) {
-                                    $selectedUploadEvent = $event;
-                                    break;
-                                }
-                            }
-                            $selectedUploadEventLabel = $selectedUploadEvent
-                                ? trim(($selectedUploadEvent['code'] ?? '') . ' - ' . ($selectedUploadEvent['title'] ?? ''))
-                                : '';
-                        ?>
-                        <form action="<?= site_url('crm/leads/upload') ?>" method="post" enctype="multipart/form-data" class="crm-upload-form">
-                            <?= csrf_field() ?>
-                            <div class="crm-event-combobox" data-crm-event-combobox>
-                                <label for="crm-upload-event-search">Cari Nama Event</label>
-                                <input
-                                    id="crm-upload-event-search"
-                                    class="control"
-                                    type="search"
-                                    placeholder="Ketik nama event..."
-                                    value="<?= esc($selectedUploadEventLabel, 'attr') ?>"
-                                    autocomplete="off"
-                                    data-crm-event-search
-                                    required
-                                >
-                                <input type="hidden" name="event_id" value="<?= esc((string) ($filters['event_id'] ?? ''), 'attr') ?>" data-crm-event-id>
-                                <div class="crm-event-suggestions" data-crm-event-suggestions hidden>
-                                    <?php foreach ($events as $event): ?>
-                                        <?php $eventLabel = trim(($event['code'] ?? '') . ' - ' . ($event['title'] ?? '')); ?>
-                                        <button
-                                            type="button"
-                                            data-crm-event-option
-                                            data-id="<?= esc((string) $event['id'], 'attr') ?>"
-                                            data-label="<?= esc($eventLabel, 'attr') ?>"
-                                            data-search="<?= esc(strtolower($eventLabel . ' ' . ($event['campus_name'] ?: 'Tanpa kampus')), 'attr') ?>"
-                                        >
-                                            <strong><?= esc($eventLabel) ?></strong>
-                                            <small><?= esc($event['campus_name'] ?: 'Tanpa kampus') ?></small>
-                                        </button>
-                                    <?php endforeach; ?>
-                                    <p data-crm-event-empty hidden>Tidak ada event yang cocok.</p>
-                                </div>
-                            </div>
-                            <label style="display: block; margin-bottom: 10px;">
-                                <span style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted, #64748b); display: block; margin-bottom: 4px;">Klaster Masa PMB</span>
-                                <select name="pmb_period" class="control" style="width: 100%; border-radius: 8px; padding: 7px 10px; font-size: 0.85rem;">
-                                    <?php foreach ($availablePmbPeriods as $pKey => $pLabel): ?>
-                                        <option value="<?= esc($pKey, 'attr') ?>" <?= ($selectedPmbPeriod === $pKey || ($selectedPmbPeriod === 'all' && $pKey === $defaultPmbPeriod)) ? 'selected' : '' ?>>
-                                            <?= esc($pLabel) ?>
-                                        </option>
-                                    <?php endforeach; ?>
-                                </select>
-                            </label>
-                            <label class="crm-dropzone">
-                                <span>UPLOAD</span>
-                                <strong>Drag & drop file Excel (.xlsx/.xls) atau CSV</strong>
-                                <input type="file" name="lead_file" accept=".csv,.xlsx,.xls" required>
-                            </label>
-                            <p>Otomatis baca dari format Excel mana pun: No, Nama Siswa, Asal Sekolah, No Telp/WA, Kelas (Kelas 3/XII), Minat Prodi Kuliah, Minat/Rencana Kuliah Tahun Ini &rarr; kategori <strong>Prospek Prioritas Chat</strong>.</p>
-                            <div class="crm-upload-actions">
-                                <a class="ghost-button compact-button" href="<?= site_url('crm/dummy-excel') ?>">Dummy (.xlsx)</a>
-                                <button class="crm-upload-button" type="submit">Upload</button>
-                            </div>
-                        </form>
-                    </section>
-
-                    <section class="crm-side-card crm-history-card">
-                        <div class="crm-side-title">
-                            <h2>Riwayat Upload</h2>
-                        </div>
-                        <?php foreach ($batches as $batch): ?>
-                            <article class="crm-history-item">
-                                <div>
-                                    <strong><?= esc($batch['batch_code']) ?></strong>
-                                    <small><?= esc(date('d M Y, H.i', strtotime($batch['uploaded_at']))) ?> - <?= esc((string) $batch['total_rows']) ?> data</small>
-                                    <small><?= esc(($batch['campus_name'] ?: 'Tanpa kampus') . ' - ' . ($batch['event_code'] ?: 'Tanpa event')) ?><?= ! empty($batch['pmb_period']) ? ' • ' . esc($batch['pmb_period']) : '' ?></small>
-                                </div>
-                                <form action="<?= site_url('crm/batches/' . $batch['id'] . '/delete') ?>" method="post">
-                                    <?= csrf_field() ?>
-                                    <button class="crm-icon-action crm-delete" type="submit">DEL</button>
-                                </form>
-                            </article>
-                        <?php endforeach; ?>
-                    </section>
-
-                    <section class="crm-side-card crm-users-card">
-                        <div class="crm-user-card-title">
-                            <h2>Manajemen User</h2>
-                            <button class="crm-modal-open" type="button" data-crm-modal-open>+</button>
-                        </div>
-                        <div class="crm-user-list">
-                            <?php foreach ($users as $user): ?>
-                                <article>
-                                    <div>
-                                        <strong><?= esc($user['full_name']) ?></strong>
-                                        <small><?= esc($user['username']) ?> - <?= esc($user['role']) ?> - <?= esc($user['status']) ?></small>
-                                    </div>
-                                    <?php if (empty($user['deleted_at']) && (int) $user['id'] !== (int) ($currentUser['id'] ?? 0)): ?>
-                                        <form action="<?= site_url('crm/users/' . $user['id'] . '/delete') ?>" method="post">
-                                            <?= csrf_field() ?>
-                                            <button class="crm-icon-action crm-delete" type="submit">DEL</button>
-                                        </form>
-                                    <?php endif; ?>
-                                </article>
-                            <?php endforeach; ?>
-                        </div>
-                    </section>
-                <?php endif; ?>
-            </aside>
         </div>
     </main>
 
-    <!-- In-App WhatsApp & AI CRM Workspace Slide-Over Drawer -->
+    <!-- In-App Saran Chat AI & CRM Follow-Up Slide-Over Drawer (Tanpa Bubble Chat) -->
     <div class="crm-wa-drawer" id="crm-wa-drawer" hidden>
         <div class="crm-wa-drawer-panel" role="dialog" aria-modal="true" aria-labelledby="crm-wa-student-name">
             <header class="crm-wa-drawer-header">
@@ -1430,84 +1312,29 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                     </div>
                 </div>
                 <div class="crm-wa-header-actions">
-                    <a id="crm-wa-external-btn" href="#" target="_blank" rel="noopener" class="crm-wa-close-btn" style="text-decoration:none;background:#25d366;color:#052e16;border-color:#25d366;">
-                        📱 Buka WhatsApp App/Web ↗
-                    </a>
-                    <button type="button" class="crm-wa-close-btn" id="crm-wa-close-btn">✕ Tutup Workspace</button>
+                    <button type="button" class="crm-wa-close-btn" id="crm-wa-close-btn">✕ Tutup</button>
                 </div>
             </header>
 
             <div class="crm-wa-body">
-                <!-- Left Column: Interactive WhatsApp Chat & Image Generator -->
-                <section class="crm-wa-chat-col">
+                <!-- Left Column: Saran Chat AI + Draft Pesan WhatsApp + Analisis Balasan -->
+                <section class="crm-wa-suggest-col">
                     <div class="crm-wa-chat-subbar">
-                        <span>💬 <strong>Ruang Chat WhatsApp CRM</strong> (Tersimpan di Aplikasi & Siap Jadi Bukti Gambar)</span>
+                        <span>✨ <strong>Saran Chat AI &amp; Draft Pesan</strong> (Salin saran pesan lalu tempel di WhatsApp)</span>
                         <span id="crm-wa-status-toast" style="color:#059669;font-weight:700;"></span>
                     </div>
 
-                    <div class="crm-wa-messages-stream" id="crm-wa-messages-stream">
-                        <div class="crm-wa-date-chip">Percakapan Follow-Up PMB</div>
-                    </div>
-
-                    <div class="crm-wa-composer">
-                        <div class="crm-wa-mode-tabs">
-                            <div class="crm-wa-sender-switch" role="tablist">
-                                <button type="button" class="is-active" data-wa-sender-mode="agent" id="wa-mode-agent-btn">
-                                    📤 Kirim Pesan Agent (Keluar)
-                                </button>
-                                <button type="button" data-wa-sender-mode="student" id="wa-mode-student-btn">
-                                    📥 Catat Balasan Siswa (Masuk)
-                                </button>
-                            </div>
-                            <small style="color:#64748b;font-size:11px;">Tips: Tekan <strong>Ctrl+V</strong> untuk tempel screenshot</small>
-                        </div>
-
-                        <div class="crm-wa-input-row">
-                            <textarea
-                                id="crm-wa-message-input"
-                                class="crm-wa-textarea"
-                                placeholder="Ketik pesan WhatsApp untuk siswa atau klik tombol AI di sebelah kanan..."
-                            ></textarea>
-                            <div class="crm-wa-send-btns">
-                                <button type="button" class="crm-wa-btn-send-wa" id="crm-wa-send-and-open-btn" title="Simpan ke riwayat chat aplikasi & buka WhatsApp siswa dengan pesan ini">
-                                    🚀 Kirim ke WA & Simpan
-                                </button>
-                                <button type="button" class="crm-wa-btn-log-only" id="crm-wa-save-bubble-btn" title="Tambahkan ke gelembung chat di aplikasi tanpa membuka tab baru">
-                                    ➕ Simpan di Bubble Chat
-                                </button>
-                            </div>
-                        </div>
-
-                        <div class="crm-wa-capture-bar">
-                            <div style="display:flex;gap:6px;flex-wrap:wrap;">
-                                <button type="button" class="crm-wa-capture-btn" id="crm-wa-render-save-btn">
-                                    📸 Simpan Chat Jadi Gambar Bukti CRM
-                                </button>
-                                <button type="button" class="crm-wa-secondary-btn" id="crm-wa-download-png-btn">
-                                    ⬇️ Download PNG Chat
-                                </button>
-                            </div>
-                            <label class="crm-wa-secondary-btn" style="margin:0;">
-                                📁 Upload / Pilih Screenshot
-                                <input type="file" id="crm-wa-file-input" accept=".jpg,.jpeg,.png,image/jpeg,image/png" hidden>
-                            </label>
-                        </div>
-                    </div>
-                </section>
-
-                <!-- Right Column: AI CRM Assistant & Status/Proof Saver -->
-                <section class="crm-wa-ai-col">
                     <!-- 1. AI Smart Script Generator -->
                     <div class="crm-wa-card">
                         <div class="crm-wa-card-title">
-                            <span>🤖 AI Generator Pesan WhatsApp (Gemini AI)</span>
+                            <span>🤖 Saran Chat AI (Gemini AI)</span>
                             <small id="crm-ai-source-label" style="color:#059669;font-weight:700;font-size:11px;">Siap</small>
                         </div>
                         <div class="crm-ai-intent-grid">
                             <button type="button" class="crm-ai-intent-btn is-active" data-ai-intent="sapaan_awal">👋 Sapaan Awal Tahap 1</button>
                             <button type="button" class="crm-ai-intent-btn" data-ai-intent="follow_up_minat">🔥 Follow-Up Siswa Minat</button>
                             <button type="button" class="crm-ai-intent-btn" data-ai-intent="atasi_ragu">🤝 Atasi Siswa Ragu-ragu</button>
-                            <button type="button" class="crm-ai-intent-btn" data-ai-intent="info_beasiswa">🎓 Info Beasiswa & Promo</button>
+                            <button type="button" class="crm-ai-intent-btn" data-ai-intent="info_beasiswa">🎓 Info Beasiswa &amp; Promo</button>
                             <button type="button" class="crm-ai-intent-btn" data-ai-intent="reengage">🔔 Sapa Ulang (Belum Respon)</button>
                             <button type="button" class="crm-ai-intent-btn" data-ai-intent="closing_daftar">🏆 Panduan Daftar / Closing</button>
                         </div>
@@ -1520,30 +1347,57 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                                 placeholder="Instruksi tambahan ke AI (opsional, cth: tawarkan kelas sore)..."
                             >
                             <button type="button" class="crm-ai-btn" id="crm-ai-generate-msg-btn" style="padding:6px 12px;font-size:12px;">
-                                ✨ Buat Pesan AI
+                                ✨ Buat Saran Chat AI
                             </button>
                         </div>
-                        <div id="crm-ai-strategy-tip" style="margin-top:7px;font-size:11.5px;color:#065f46;background:#ecfdf5;padding:6px 9px;border-radius:7px;border:1px solid #a7f3d0;">Tips AI: Pilih skenario di atas untuk menyusun pesan WhatsApp yang dipersonalisasi bagi siswa ini.</div>
+                        <div id="crm-ai-strategy-tip" style="margin-top:7px;font-size:11.5px;color:#065f46;background:#ecfdf5;padding:6px 9px;border-radius:7px;border:1px solid #a7f3d0;">Tips AI: Pilih skenario di atas untuk menyusun saran pesan WhatsApp yang dipersonalisasi bagi siswa ini.</div>
                         <div class="crm-ai-variants-list" id="crm-ai-variants-list"></div>
                     </div>
 
-                    <!-- 2. AI Reply Analyzer & Status Recommender -->
-                    <div class="crm-wa-card">
+                    <!-- 2. Draft Pesan WhatsApp Siap Salin -->
+                    <div class="crm-wa-card" style="background:#ffffff;">
                         <div class="crm-wa-card-title">
-                            <span>🧠 AI Analisis Balasan & Rekomendasi Status</span>
-                            <button type="button" class="crm-ai-use-btn" id="crm-ai-analyze-btn" style="background:#0f766e;padding:5px 10px;">
-                                🔍 Analisis Percakapan
-                            </button>
+                            <span>✍️ Draft Saran Pesan</span>
+                            <small style="color:#64748b;font-size:11px;">Edit seperlunya lalu salin pesan ke WhatsApp</small>
                         </div>
-                        <div id="crm-ai-analysis-box" style="font-size:12px;color:#475569;">
-                            Catat balasan siswa di ruang chat, lalu klik <strong>"🔍 Analisis Percakapan"</strong> agar AI merekomendasikan Tahap, Label, Alasan, dan Balasan Terbaik secara otomatis.
+                        <textarea
+                            id="crm-wa-message-input"
+                            class="crm-wa-textarea"
+                            placeholder="Pilih salah satu Saran Chat AI di atas atau ketik draft pesan di sini lalu salin..."
+                        ></textarea>
+                        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                            <button type="button" class="crm-wa-btn-send-wa" id="crm-wa-copy-msg-btn" title="Salin pesan ke clipboard">
+                                📋 Salin Pesan
+                            </button>
                         </div>
                     </div>
 
-                    <!-- 3. Update Status CRM & Preview Gambar Bukti Chat -->
+                    <!-- 3. AI Reply Analyzer & Status Recommender -->
+                    <div class="crm-wa-card">
+                        <div class="crm-wa-card-title">
+                            <span>🧠 AI Analisis Balasan Siswa</span>
+                            <button type="button" class="crm-ai-use-btn" id="crm-ai-analyze-btn" style="background:#0f766e;padding:5px 10px;">
+                                🔍 Analisis Balasan
+                            </button>
+                        </div>
+                        <textarea
+                            id="crm-ai-reply-input"
+                            class="control"
+                            rows="2"
+                            style="font-size:12px;margin-bottom:8px;"
+                            placeholder="Tempel (paste) balasan WhatsApp siswa di sini jika ingin AI menyarankan Tahap, Label, Alasan &amp; balasan lanjutannya..."
+                        ></textarea>
+                        <div id="crm-ai-analysis-box" style="font-size:12px;color:#475569;">
+                            Tempel balasan WhatsApp dari siswa di atas lalu klik <strong>"🔍 Analisis Balasan"</strong> agar AI merekomendasikan Tahap, Label, Alasan, dan Saran Balasan secara otomatis.
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Right Column: Status CRM & Upload Bukti Screenshot -->
+                <section class="crm-wa-ai-col">
                     <div class="crm-wa-card" style="border-color:#93c5fd;background:#eff6ff;">
                         <div class="crm-wa-card-title">
-                            <span>💾 Simpan Status CRM & Gambar Bukti Chat</span>
+                            <span>💾 Simpan Status CRM &amp; Bukti Screenshot</span>
                         </div>
                         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
                             <label style="font-size:12px;font-weight:700;color:#1e293b;">
@@ -1575,16 +1429,24 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                             <input type="text" id="crm-wa-form-notes" class="control" style="margin-top:3px;font-size:12px;" placeholder="Catatan tambahan...">
                         </label>
 
+                        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                            <label class="crm-wa-secondary-btn" style="margin:0;">
+                                📁 Upload Screenshot (JPG/PNG)
+                                <input type="file" id="crm-wa-file-input" accept=".jpg,.jpeg,.png,image/jpeg,image/png" hidden>
+                            </label>
+                            <small style="color:#475569;font-size:11px;">Atau tekan <strong>Ctrl+V</strong> untuk tempel screenshot</small>
+                        </div>
+
                         <div class="crm-image-preview-box" id="crm-wa-image-preview-box">
                             <div style="font-size:11.5px;color:#475569;font-weight:600;" id="crm-wa-preview-caption">
-                                Belum ada gambar dipilih. Klik <strong>"📸 Simpan Chat Jadi Gambar Bukti CRM"</strong> atau tekan <strong>Ctrl+V</strong> untuk menempel screenshot WA.
+                                Belum ada gambar bukti dipilih. Pilih file JPG/PNG atau tekan <strong>Ctrl+V</strong> untuk menempel screenshot WA (opsional).
                             </div>
                             <img id="crm-wa-preview-img" src="" alt="Preview Bukti Chat" hidden>
                         </div>
 
                         <div style="display:flex;gap:8px;margin-top:10px;">
                             <button type="button" class="crm-ai-btn" id="crm-wa-save-all-btn" style="flex:1;justify-content:center;padding:10px;">
-                                ✅ Simpan Status & Bukti Gambar ke CRM
+                                ✅ Simpan Status &amp; Bukti ke CRM
                             </button>
                         </div>
 
@@ -1599,53 +1461,6 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
         </div>
     </div>
 
-    <?php if ($isAdmin): ?>
-        <div class="crm-modal" data-crm-modal hidden>
-            <div class="crm-modal-backdrop" data-crm-modal-close></div>
-            <section class="crm-modal-panel" role="dialog" aria-modal="true" aria-labelledby="crm-user-modal-title">
-                <header>
-                    <h2 id="crm-user-modal-title">Tambah User Baru</h2>
-                    <button type="button" data-crm-modal-close aria-label="Tutup">X</button>
-                </header>
-                <form action="<?= site_url('crm/users') ?>" method="post" class="crm-modal-form">
-                    <?= csrf_field() ?>
-                    <label>
-                        Username
-                        <input class="control" type="text" name="username" value="<?= esc(old('username') ?? '') ?>" required>
-                    </label>
-                    <label>
-                        Password
-                        <input class="control" type="password" name="password" required minlength="6">
-                    </label>
-                    <label>
-                        Nama Lengkap
-                        <input class="control" type="text" name="full_name" value="<?= esc(old('full_name') ?? '') ?>" required>
-                    </label>
-                    <div class="crm-modal-grid">
-                        <label>
-                            Role
-                            <select class="control" name="role">
-                                <option value="Agent">Agent</option>
-                                <option value="Admin">Admin</option>
-                            </select>
-                        </label>
-                        <label>
-                            Status
-                            <select class="control" name="status">
-                                <option value="Active">Active</option>
-                                <option value="Inactive">Inactive</option>
-                            </select>
-                        </label>
-                    </div>
-                    <div class="crm-modal-actions">
-                        <button class="ghost-button" type="button" data-crm-modal-close>Batal</button>
-                        <button class="primary-button" type="submit">Simpan</button>
-                    </div>
-                </form>
-            </section>
-        </div>
-    <?php endif; ?>
-
     <script>
     (function () {
         const BASE_CRM_URL = <?= json_encode(rtrim(site_url('crm'), '/')) ?>;
@@ -1654,8 +1469,6 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
         const WORKSPACE_STATS = <?= json_encode($stats) ?>;
 
         let activeLead = null;
-        let activeMessages = [];
-        let activeSenderMode = 'agent';
         let activeIntent = 'sapaan_awal';
         let pendingBase64Image = '';
 
@@ -1666,13 +1479,8 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
         const stageBadgeEl = document.getElementById('crm-wa-stage-badge');
         const prospectBadgeEl = document.getElementById('crm-wa-prospect-badge');
         const studentSubEl = document.getElementById('crm-wa-student-sub');
-        const externalBtn = document.getElementById('crm-wa-external-btn');
-        const streamEl = document.getElementById('crm-wa-messages-stream');
         const msgInput = document.getElementById('crm-wa-message-input');
-        const sendAndOpenBtn = document.getElementById('crm-wa-send-and-open-btn');
-        const saveBubbleBtn = document.getElementById('crm-wa-save-bubble-btn');
-        const renderSaveBtn = document.getElementById('crm-wa-render-save-btn');
-        const downloadPngBtn = document.getElementById('crm-wa-download-png-btn');
+        const copyMsgBtn = document.getElementById('crm-wa-copy-msg-btn');
         const fileInput = document.getElementById('crm-wa-file-input');
         const statusToast = document.getElementById('crm-wa-status-toast');
 
@@ -1681,6 +1489,7 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
         const aiGenerateMsgBtn = document.getElementById('crm-ai-generate-msg-btn');
         const aiStrategyTip = document.getElementById('crm-ai-strategy-tip');
         const aiVariantsList = document.getElementById('crm-ai-variants-list');
+        const aiReplyInput = document.getElementById('crm-ai-reply-input');
         const aiAnalyzeBtn = document.getElementById('crm-ai-analyze-btn');
         const aiAnalysisBox = document.getElementById('crm-ai-analysis-box');
 
@@ -1724,31 +1533,22 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             return div.innerHTML;
         }
 
-        function renderChatStream() {
-            streamEl.innerHTML = '<div class="crm-wa-date-chip">Percakapan Follow-Up PMB • ' + escapeHtml(activeLead ? activeLead.campus_name || 'Kampus' : '') + '</div>';
-            if (!activeMessages || activeMessages.length === 0) {
-                const empty = document.createElement('div');
-                empty.style.cssText = 'text-align:center;color:#64748b;font-size:12px;margin:24px auto;max-width:340px;background:rgba(255,255,255,0.85);padding:12px 16px;border-radius:10px;';
-                empty.innerHTML = 'Belum ada riwayat chat di aplikasi untuk <strong>' + escapeHtml(activeLead ? activeLead.student_name : '') + '</strong>.<br>Pilih pesan dari <strong>AI Generator</strong> di kanan atau ketik pesan di bawah untuk memulai.';
-                streamEl.appendChild(empty);
-                return;
+        function copyTextToClipboard(text, successMsg) {
+            if (!text) return;
+            const notify = () => showToast(successMsg || '✓ Saran chat AI berhasil disalin!');
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(notify).catch(() => {
+                    msgInput.value = text;
+                    msgInput.select();
+                    document.execCommand('copy');
+                    notify();
+                });
+            } else {
+                msgInput.value = text;
+                msgInput.select();
+                document.execCommand('copy');
+                notify();
             }
-
-            activeMessages.forEach(msg => {
-                const isStudent = msg.sender_type === 'student';
-                const bubble = document.createElement('div');
-                bubble.className = 'crm-wa-bubble ' + (isStudent ? 'is-student' : 'is-agent');
-                const senderLabel = isStudent
-                    ? ('📥 ' + (msg.sender_name || (activeLead ? activeLead.student_name : 'Siswa')))
-                    : ('📤 ' + (msg.sender_name || 'Agent CRM'));
-                const ticks = isStudent ? '' : '<span style="color:#0284c7;font-weight:800;">✓✓</span>';
-                bubble.innerHTML =
-                    '<div class="crm-wa-bubble-sender">' + escapeHtml(senderLabel) + '</div>' +
-                    '<div>' + escapeHtml(msg.message) + '</div>' +
-                    '<div class="crm-wa-bubble-meta"><span>' + escapeHtml(msg.formatted_time || msg.created_at || '') + '</span>' + ticks + '</div>';
-                streamEl.appendChild(bubble);
-            });
-            streamEl.scrollTop = streamEl.scrollHeight;
         }
 
         function renderAiVariants(aiData) {
@@ -1763,26 +1563,24 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             variants.forEach((v, idx) => {
                 const card = document.createElement('div');
                 card.className = 'crm-ai-variant-item';
-                const cleanText = (v.text || '').replace(/\*+([^*]+)\*+/g, '').replace(/\*/g, '');
+                const cleanText = (v.text || '').replace(/\*+([^*]+)\*+/g, '$1').replace(/\*/g, '').trim();
                 card.innerHTML =
                     '<div class="crm-ai-variant-head">' +
                         '<span>' + escapeHtml(v.title || ('Variasi ' + (idx + 1))) + '</span>' +
                         '<div style="display:flex;gap:5px;">' +
-                            '<button type="button" class="crm-ai-use-btn" data-use-variant="' + idx + '">Gunakan ke Chat</button>' +
+                            '<button type="button" class="crm-ai-use-btn" data-copy-variant="' + idx + '">📋 Salin</button>' +
                         '</div>' +
                     '</div>' +
                     '<div class="crm-ai-variant-text">' + escapeHtml(cleanText) + '</div>';
-                card.querySelector('[data-use-variant]').addEventListener('click', () => {
-                    setSenderMode('agent');
+                card.querySelector('[data-copy-variant]').addEventListener('click', () => {
                     msgInput.value = cleanText;
-                    msgInput.focus();
-                    showToast('Script AI dimasukkan ke kotak chat WA!');
+                    copyTextToClipboard(cleanText, '✓ Saran chat AI berhasil disalin ke clipboard!');
                 });
                 aiVariantsList.appendChild(card);
             });
 
             if (aiData.primary_message && msgInput.value.trim() === '') {
-                msgInput.value = (aiData.primary_message || '').replace(/\*+([^*]+)\*+/g, '').replace(/\*/g, '');
+                msgInput.value = (aiData.primary_message || '').replace(/\*+([^*]+)\*+/g, '$1').replace(/\*/g, '').trim();
             }
         }
 
@@ -1798,7 +1596,7 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                 item.className = 'crm-saved-gallery-item';
                 item.innerHTML =
                     '<a href="' + escapeHtml(log.image_url) + '" target="_blank" rel="noopener">' +
-                        '<img src="' + escapeHtml(log.image_url) + '" alt="Bukti Chat">' +
+                        '<img src="' + escapeHtml(log.image_url) + '" alt="Bukti Follow-Up">' +
                     '</a>' +
                     '<div style="margin-top:3px;">' + escapeHtml(log.formatted_time || '') + '</div>';
                 savedGallery.appendChild(item);
@@ -1824,8 +1622,8 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                 const latestWithImg = logs.find(l => l.image_url);
                 if (thumbsBox && latestWithImg) {
                     thumbsBox.innerHTML =
-                        '<a href="' + escapeHtml(latestWithImg.image_url) + '" target="_blank" rel="noopener" title="Klik untuk melihat gambar bukti chat penuh">' +
-                            '<img class="crm-proof-thumb" src="' + escapeHtml(latestWithImg.image_url) + '" alt="Bukti Chat">' +
+                        '<a href="' + escapeHtml(latestWithImg.image_url) + '" target="_blank" rel="noopener" title="Klik untuk melihat gambar bukti follow-up penuh">' +
+                            '<img class="crm-proof-thumb" src="' + escapeHtml(latestWithImg.image_url) + '" alt="Bukti Follow-Up">' +
                         '</a>' +
                         '<span style="font-size:11px;color:#059669;font-weight:700;">✔ Tersimpan</span>';
                 }
@@ -1849,35 +1647,14 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             }
         }
 
-        function setSenderMode(mode) {
-            activeSenderMode = mode === 'student' ? 'student' : 'agent';
-            document.getElementById('wa-mode-agent-btn').classList.toggle('is-active', activeSenderMode === 'agent');
-            document.getElementById('wa-mode-student-btn').classList.toggle('is-active', activeSenderMode === 'student');
-            if (activeSenderMode === 'student') {
-                msgInput.placeholder = 'Ketik atau paste balasan WhatsApp dari siswa di sini untuk dicatat & dianalisis AI...';
-                sendAndOpenBtn.style.display = 'none';
-                saveBubbleBtn.textContent = '📥 Simpan Balasan Siswa ke Chat';
-                saveBubbleBtn.style.background = '#0f766e';
-                saveBubbleBtn.style.color = '#ffffff';
-            } else {
-                msgInput.placeholder = 'Ketik pesan WhatsApp untuk siswa atau klik tombol AI di sebelah kanan...';
-                sendAndOpenBtn.style.display = '';
-                saveBubbleBtn.textContent = '➕ Simpan di Bubble Chat';
-                saveBubbleBtn.style.background = '#ffffff';
-                saveBubbleBtn.style.color = '#334155';
-            }
-        }
-
-        document.getElementById('wa-mode-agent-btn').addEventListener('click', () => setSenderMode('agent'));
-        document.getElementById('wa-mode-student-btn').addEventListener('click', () => setSenderMode('student'));
-
-        function openWorkspace(leadId, focusCapture) {
+        function openWorkspace(leadId) {
             drawer.hidden = false;
             studentNameEl.textContent = 'Memuat data siswa...';
-            streamEl.innerHTML = '<div class="crm-wa-date-chip">Memuat riwayat percakapan...</div>';
             pendingBase64Image = '';
             previewImg.hidden = true;
-            previewCaption.innerHTML = 'Belum ada gambar dipilih. Klik <strong>"📸 Simpan Chat Jadi Gambar Bukti CRM"</strong> atau tekan <strong>Ctrl+V</strong> untuk menempel screenshot WA.';
+            previewCaption.innerHTML = 'Belum ada gambar bukti dipilih. Pilih file JPG/PNG atau tekan <strong>Ctrl+V</strong> untuk menempel screenshot WA (opsional).';
+            if (aiReplyInput) aiReplyInput.value = '';
+            if (aiVariantsList) aiVariantsList.innerHTML = '';
 
             fetch(BASE_CRM_URL + '/leads/' + leadId + '/chat', {
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }
@@ -1885,11 +1662,10 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                 .then(r => r.json())
                 .then(res => {
                     if (!res || !res.ok) {
-                        showToast(res.message || 'Gagal memuat data siswa.', true);
+                        showToast((res && res.message) || 'Gagal memuat data siswa.', true);
                         return;
                     }
                     activeLead = res.lead;
-                    activeMessages = res.messages || [];
 
                     avatarEl.textContent = (activeLead.student_name || 'S').trim().charAt(0).toUpperCase();
                     studentNameEl.textContent = activeLead.student_name || 'Siswa';
@@ -1924,29 +1700,14 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                         activeLead.campus_name || ''
                     ].filter(Boolean).join(' • ');
 
-                    if (activeLead.whatsapp_normalized) {
-                        externalBtn.href = 'https://wa.me/' + encodeURIComponent(activeLead.whatsapp_normalized);
-                        externalBtn.style.display = '';
-                    } else {
-                        externalBtn.style.display = 'none';
-                    }
-
                     formStage.value = activeLead.stage || 'Tahap 1';
                     formLabel.value = activeLead.label || '';
                     formReason.value = activeLead.rejection_reason || '';
                     formNotes.value = activeLead.notes || '';
 
                     msgInput.value = '';
-                    renderChatStream();
                     renderAiVariants(res.ai_quick);
                     renderSavedGallery(res.logs || []);
-
-                    if (focusCapture) {
-                        setTimeout(() => {
-                            const dataUrl = generateWhatsAppChatCanvasImage();
-                            setPreviewImage(dataUrl, 'Gambar bukti percakapan WhatsApp siap disimpan ke CRM!');
-                        }, 200);
-                    }
                 })
                 .catch(() => showToast('Gagal menghubungi server CRM.', true));
         }
@@ -1954,8 +1715,7 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
         document.querySelectorAll('[data-open-wa-workspace]').forEach(btn => {
             btn.addEventListener('click', () => {
                 const leadId = btn.getAttribute('data-open-wa-workspace');
-                const focusCapture = btn.getAttribute('data-focus-capture') === '1';
-                openWorkspace(leadId, focusCapture);
+                if (leadId) openWorkspace(leadId);
             });
         });
 
@@ -1964,192 +1724,15 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             if (e.target === drawer) drawer.hidden = true;
         });
 
-        function appendChatMessage(openWaAfter) {
-            if (!activeLead) return;
-            const text = msgInput.value.trim();
-            if (!text) {
-                showToast('Ketik atau pilih pesan terlebih dahulu.', true);
-                msgInput.focus();
-                return;
-            }
-
-            if (openWaAfter && activeSenderMode === 'agent') {
-                const waNum = activeLead.whatsapp_normalized || '';
-                if (waNum) {
-                    const waUrl = 'https://wa.me/' + encodeURIComponent(waNum) + '?text=' + encodeURIComponent(text);
-                    window.open(waUrl, '_blank', 'noopener');
-                } else {
-                    showToast('Nomor WhatsApp siswa belum tersedia, pesan tetap disimpan di aplikasi.', true);
-                }
-            }
-
-            postForm(BASE_CRM_URL + '/leads/' + activeLead.id + '/chat', {
-                sender_type: activeSenderMode,
-                message: text,
-                sent_via_wa: openWaAfter ? 1 : 0
-            }).then(res => {
-                if (!res || !res.ok) {
-                    showToast((res && res.message) || 'Gagal menyimpan pesan.', true);
+        if (copyMsgBtn) {
+            copyMsgBtn.addEventListener('click', () => {
+                const text = msgInput.value.trim();
+                if (!text) {
+                    showToast('Draft pesan masih kosong.', true);
                     return;
                 }
-                activeMessages.push(res.message_item);
-                if (res.lead_stage) {
-                    activeLead.stage = res.lead_stage;
-                    formStage.value = res.lead_stage;
-                    stageBadgeEl.textContent = res.lead_stage + (activeLead.label ? ' • ' + activeLead.label : '');
-                }
-                msgInput.value = '';
-                renderChatStream();
-                showToast(activeSenderMode === 'student'
-                    ? '✓ Balasan siswa dicatat! Klik "Analisis Percakapan" untuk rekomendasi AI.'
-                    : '✓ Pesan tercatat di ruang chat WhatsApp CRM!');
+                copyTextToClipboard(text, '✓ Draft pesan disalin ke clipboard!');
             });
-        }
-
-        sendAndOpenBtn.addEventListener('click', () => appendChatMessage(true));
-        saveBubbleBtn.addEventListener('click', () => appendChatMessage(false));
-
-        // HTML5 Canvas Generator to render the WhatsApp Conversation into a clean PNG proof image
-        function wrapCanvasLines(ctx, text, maxWidth) {
-            const paragraphs = String(text || '').split('\n');
-            const lines = [];
-            paragraphs.forEach(para => {
-                const words = para.split(/\s+/);
-                let current = '';
-                words.forEach(word => {
-                    const test = current ? (current + ' ' + word) : word;
-                    if (ctx.measureText(test).width > maxWidth && current) {
-                        lines.push(current);
-                        current = word;
-                    } else {
-                        current = test;
-                    }
-                });
-                lines.push(current);
-            });
-            return lines;
-        }
-
-        function generateWhatsAppChatCanvasImage() {
-            const width = 760;
-            const canvas = document.createElement('canvas');
-            const ctx = canvas.getContext('2d');
-            ctx.font = '14px Inter, Segoe UI, Arial, sans-serif';
-
-            const msgsToRender = activeMessages.length > 0
-                ? activeMessages.slice(-10)
-                : [{
-                    sender_type: 'agent',
-                    sender_name: activeLead ? activeLead.agent_name : 'Agent CRM',
-                    message: msgInput.value.trim() || ('Follow-up WhatsApp CRM untuk ' + (activeLead ? activeLead.student_name : 'Siswa')),
-                    formatted_time: new Date().toTimeString().slice(0, 5)
-                }];
-
-            const prepared = msgsToRender.map(m => {
-                ctx.font = '13.5px Inter, Segoe UI, Arial, sans-serif';
-                const lines = wrapCanvasLines(ctx, m.message, 460);
-                const boxHeight = 32 + (lines.length * 19) + 18;
-                return { msg: m, lines, boxHeight };
-            });
-
-            const totalChatHeight = prepared.reduce((acc, item) => acc + item.boxHeight + 12, 0);
-            const height = Math.max(420, 145 + totalChatHeight + 70);
-            canvas.width = width;
-            canvas.height = height;
-
-            // Background
-            ctx.fillStyle = '#efeae2';
-            ctx.fillRect(0, 0, width, height);
-
-            // Top WhatsApp Header
-            ctx.fillStyle = '#075e54';
-            ctx.fillRect(0, 0, width, 78);
-
-            // Avatar Circle
-            ctx.fillStyle = '#25d366';
-            ctx.beginPath();
-            ctx.arc(38, 39, 22, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.fillStyle = '#052e16';
-            ctx.font = 'bold 18px Inter, Segoe UI, Arial, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.fillText(((activeLead && activeLead.student_name) ? activeLead.student_name.charAt(0) : 'S').toUpperCase(), 38, 45);
-
-            // Header Text
-            ctx.textAlign = 'left';
-            ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 17px Inter, Segoe UI, Arial, sans-serif';
-            const titleText = (activeLead ? activeLead.student_name : 'Siswa') + ' (' + (activeLead && activeLead.whatsapp ? activeLead.whatsapp : 'No WA') + ')';
-            ctx.fillText(titleText, 72, 33);
-
-            ctx.fillStyle = '#d1fae5';
-            ctx.font = '12.5px Inter, Segoe UI, Arial, sans-serif';
-            const statusStr = (activeLead && activeLead.participant_status)
-                ? (activeLead.participant_status + (activeLead.student_class ? ' Kelas ' + activeLead.student_class : ''))
-                : '';
-            const subText = [
-                statusStr,
-                activeLead ? activeLead.school_origin : '',
-                activeLead ? activeLead.email : '',
-                activeLead ? activeLead.campus_name : '',
-                'Status: ' + (formStage.value || 'Tahap 1') + (formLabel.value ? ' • ' + formLabel.value : '')
-            ].filter(Boolean).join(' | ');
-            ctx.fillText(subText.slice(0, 95), 72, 56);
-
-            // Date & Verification Banner
-            ctx.fillStyle = '#e2f3fb';
-            ctx.fillRect(20, 90, width - 40, 32);
-            ctx.fillStyle = '#0f172a';
-            ctx.font = 'bold 12px Inter, Segoe UI, Arial, sans-serif';
-            ctx.fillText('BUKTI FOLLOW-UP WHATSAPP CRM • Dicetak: ' + new Date().toLocaleString('id-ID'), 34, 110);
-
-            // Draw Bubbles
-            let y = 136;
-            prepared.forEach(item => {
-                const isStudent = item.msg.sender_type === 'student';
-                const bubbleW = 500;
-                const bubbleX = isStudent ? 24 : (width - bubbleW - 24);
-
-                ctx.fillStyle = isStudent ? '#ffffff' : '#d9fdd3';
-                ctx.strokeStyle = isStudent ? '#cbd5e1' : '#86efac';
-                ctx.lineWidth = 1;
-                ctx.beginPath();
-                ctx.roundRect(bubbleX, y, bubbleW, item.boxHeight, 10);
-                ctx.fill();
-                ctx.stroke();
-
-                ctx.fillStyle = isStudent ? '#1d4ed8' : '#065f46';
-                ctx.font = 'bold 11.5px Inter, Segoe UI, Arial, sans-serif';
-                const senderTitle = isStudent
-                    ? ('Siswa: ' + (item.msg.sender_name || (activeLead ? activeLead.student_name : 'Siswa')))
-                    : ('Agent: ' + (item.msg.sender_name || 'Tim Admisi CRM'));
-                ctx.fillText(senderTitle, bubbleX + 14, y + 20);
-
-                ctx.fillStyle = '#111b21';
-                ctx.font = '13.5px Inter, Segoe UI, Arial, sans-serif';
-                item.lines.forEach((line, idx) => {
-                    ctx.fillText(line, bubbleX + 14, y + 41 + (idx * 19));
-                });
-
-                ctx.fillStyle = '#64748b';
-                ctx.font = '11px Inter, Segoe UI, Arial, sans-serif';
-                ctx.textAlign = 'right';
-                const timeStr = (item.msg.formatted_time || '') + (isStudent ? '' : '  ✓✓');
-                ctx.fillText(timeStr, bubbleX + bubbleW - 12, y + item.boxHeight - 8);
-                ctx.textAlign = 'left';
-
-                y += item.boxHeight + 12;
-            });
-
-            // Footer Reason/Summary bar
-            ctx.fillStyle = '#0f172a';
-            ctx.fillRect(0, height - 42, width, 42);
-            ctx.fillStyle = '#f8fafc';
-            ctx.font = '12px Inter, Segoe UI, Arial, sans-serif';
-            const footerNote = 'Keterangan CRM: ' + (formReason.value.trim() || formNotes.value.trim() || 'Follow-up terekam melalui EventHub WhatsApp CRM Workspace');
-            ctx.fillText(footerNote.slice(0, 100), 20, height - 16);
-
-            return canvas.toDataURL('image/png');
         }
 
         function setPreviewImage(dataUrl, captionText) {
@@ -2159,12 +1742,8 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             previewCaption.innerHTML = '<span style="color:#059669;font-weight:700;">✔ ' + escapeHtml(captionText) + '</span>';
         }
 
-        function saveWorkspaceToCrm(autoGenerateIfEmpty) {
+        function saveWorkspaceToCrm() {
             if (!activeLead) return;
-            if (autoGenerateIfEmpty && !pendingBase64Image) {
-                const generated = generateWhatsAppChatCanvasImage();
-                setPreviewImage(generated, 'Gambar percakapan WhatsApp berhasil dibuat otomatis!');
-            }
 
             saveAllBtn.disabled = true;
             saveAllBtn.textContent = '⏳ Menyimpan ke CRM...';
@@ -2176,12 +1755,12 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                 notes: formNotes.value,
                 image_base64: pendingBase64Image,
                 summary: pendingBase64Image
-                    ? 'Bukti chat WhatsApp disimpan sebagai gambar melalui CRM Workspace'
-                    : 'Status CRM diperbarui melalui WhatsApp Workspace'
+                    ? 'Bukti screenshot WhatsApp & status CRM disimpan'
+                    : 'Status CRM diperbarui melalui panel Saran Chat & WA'
             })
                 .then(res => {
                     saveAllBtn.disabled = false;
-                    saveAllBtn.textContent = '✅ Simpan Status & Bukti Gambar ke CRM';
+                    saveAllBtn.textContent = '✅ Simpan Status & Bukti ke CRM';
                     if (!res || !res.ok) {
                         showToast((res && res.message) || 'Gagal menyimpan ke CRM.', true);
                         return;
@@ -2193,34 +1772,19 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                     stageBadgeEl.textContent = res.lead.stage + (res.lead.label ? ' • ' + res.lead.label : '');
                     renderSavedGallery(res.logs || []);
                     updateTableRowDom(activeLead.id, res.lead, res.logs || []);
+                    if (typeof window.__crmClearLeadDraft === 'function') {
+                        window.__crmClearLeadDraft(activeLead.id);
+                    }
                     showToast('✔ ' + (res.message || 'Tersimpan!'));
                 })
                 .catch(() => {
                     saveAllBtn.disabled = false;
-                    saveAllBtn.textContent = '✅ Simpan Status & Bukti Gambar ke CRM';
+                    saveAllBtn.textContent = '✅ Simpan Status & Bukti ke CRM';
                     showToast('Gagal menyimpan ke server.', true);
                 });
         }
 
-        renderSaveBtn.addEventListener('click', () => {
-            const dataUrl = generateWhatsAppChatCanvasImage();
-            setPreviewImage(dataUrl, 'Gambar percakapan WhatsApp berhasil dirender & langsung disimpan!');
-            saveWorkspaceToCrm(false);
-        });
-
-        downloadPngBtn.addEventListener('click', () => {
-            const dataUrl = pendingBase64Image || generateWhatsAppChatCanvasImage();
-            setPreviewImage(dataUrl, 'Gambar percakapan siap disimpan atau diunduh.');
-            const a = document.createElement('a');
-            a.href = dataUrl;
-            const safeName = ((activeLead && activeLead.student_name) ? activeLead.student_name : 'siswa').replace(/[^a-z0-9]+/gi, '-').toLowerCase();
-            a.download = 'bukti-chat-wa-' + safeName + '.png';
-            document.body.appendChild(a);
-            a.click();
-            document.body.removeChild(a);
-        });
-
-        saveAllBtn.addEventListener('click', () => saveWorkspaceToCrm(true));
+        saveAllBtn.addEventListener('click', saveWorkspaceToCrm);
 
         // File upload & Clipboard Paste (Ctrl+V) support for screenshots
         function handleImageFile(file) {
@@ -2235,11 +1799,13 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             reader.readAsDataURL(file);
         }
 
-        fileInput.addEventListener('change', () => {
-            if (fileInput.files && fileInput.files[0]) {
-                handleImageFile(fileInput.files[0]);
-            }
-        });
+        if (fileInput) {
+            fileInput.addEventListener('change', () => {
+                if (fileInput.files && fileInput.files[0]) {
+                    handleImageFile(fileInput.files[0]);
+                }
+            });
+        }
 
         window.addEventListener('paste', e => {
             if (drawer.hidden) return;
@@ -2276,30 +1842,29 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             })
                 .then(res => {
                     aiGenerateMsgBtn.disabled = false;
-                    aiGenerateMsgBtn.textContent = '✨ Buat Pesan AI';
+                    aiGenerateMsgBtn.textContent = '✨ Buat Saran Chat AI';
                     if (res && res.ok) {
                         renderAiVariants(res);
                         if (res.primary_message) {
-                            setSenderMode('agent');
-                            msgInput.value = res.primary_message;
+                            msgInput.value = res.primary_message.replace(/\*+([^*]+)\*+/g, '$1').replace(/\*/g, '').trim();
                         }
-                        showToast('✨ Pesan WhatsApp berhasil dibuat oleh AI!');
+                        showToast('✨ Saran pesan WhatsApp berhasil dibuat oleh AI!');
                     }
                 })
                 .catch(() => {
                     aiGenerateMsgBtn.disabled = false;
-                    aiGenerateMsgBtn.textContent = '✨ Buat Pesan AI';
+                    aiGenerateMsgBtn.textContent = '✨ Buat Saran Chat AI';
                 });
         }
 
         aiGenerateMsgBtn.addEventListener('click', triggerAiMessageGeneration);
 
-        // AI Analyze Conversation & Auto-fill CRM Status
+        // AI Analyze Reply & Auto-fill CRM Status
         aiAnalyzeBtn.addEventListener('click', () => {
             if (!activeLead) return;
             aiAnalyzeBtn.disabled = true;
             aiAnalyzeBtn.textContent = '⏳ Menganalisis...';
-            const latestReply = activeSenderMode === 'student' ? msgInput.value.trim() : '';
+            const latestReply = aiReplyInput ? aiReplyInput.value.trim() : '';
 
             postForm(BASE_CRM_URL + '/ai/assist', {
                 mode: 'analyze_reply',
@@ -2308,7 +1873,7 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             })
                 .then(res => {
                     aiAnalyzeBtn.disabled = false;
-                    aiAnalyzeBtn.textContent = '🔍 Analisis Percakapan';
+                    aiAnalyzeBtn.textContent = '🔍 Analisis Balasan';
                     if (!res || !res.ok) return;
 
                     aiAnalysisBox.innerHTML =
@@ -2339,16 +1904,15 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                     const applyReplyBtn = document.getElementById('crm-ai-apply-reply-btn');
                     if (applyReplyBtn && res.suggested_reply) {
                         applyReplyBtn.addEventListener('click', () => {
-                            setSenderMode('agent');
                             msgInput.value = res.suggested_reply;
                             msgInput.focus();
-                            showToast('✓ Saran balasan AI dimasukkan ke kotak chat!');
+                            showToast('✓ Saran balasan AI dimasukkan ke Draft Pesan!');
                         });
                     }
                 })
                 .catch(() => {
                     aiAnalyzeBtn.disabled = false;
-                    aiAnalyzeBtn.textContent = '🔍 Analisis Percakapan';
+                    aiAnalyzeBtn.textContent = '🔍 Analisis Balasan';
                 });
         });
 
@@ -2389,6 +1953,162 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                     });
             });
         }
+
+        // Inline Row AJAX Save + localStorage Draft Persistence across refreshes
+        const DRAFT_PREFIX = 'crm_lead_draft_';
+        function setRowStatus(leadId, text, statusClass) {
+            const el = document.getElementById('crm-row-save-status-' + leadId);
+            if (!el) return;
+            el.className = 'crm-row-save-status' + (statusClass ? ' ' + statusClass : '');
+            el.textContent = text || '';
+        }
+
+        function getRowControls(leadId) {
+            return {
+                form: document.getElementById('crm-lead-' + leadId),
+                stage: document.getElementById('crm-row-stage-' + leadId),
+                label: document.getElementById('crm-row-label-' + leadId),
+                reason: document.getElementById('crm-row-reason-' + leadId),
+            };
+        }
+
+        function clearLeadDraft(leadId) {
+            try {
+                window.localStorage.removeItem(DRAFT_PREFIX + leadId);
+            } catch (_) {}
+            const controls = getRowControls(leadId);
+            if (controls.stage) controls.stage.dataset.serverValue = controls.stage.value;
+            if (controls.label) controls.label.dataset.serverValue = controls.label.value;
+            if (controls.reason) controls.reason.dataset.serverValue = controls.reason.value;
+        }
+        window.__crmClearLeadDraft = clearLeadDraft;
+
+        function saveLeadDraft(leadId) {
+            const controls = getRowControls(leadId);
+            if (!controls.stage || !controls.label) return;
+            const currentStage = controls.stage.value;
+            const currentLabel = controls.label.value;
+            const currentReason = controls.reason ? controls.reason.value : '';
+            const serverStage = controls.stage.dataset.serverValue ?? currentStage;
+            const serverLabel = controls.label.dataset.serverValue ?? currentLabel;
+            const serverReason = controls.reason ? (controls.reason.dataset.serverValue ?? currentReason) : '';
+
+            if (currentStage === serverStage && currentLabel === serverLabel && currentReason === serverReason) {
+                try {
+                    window.localStorage.removeItem(DRAFT_PREFIX + leadId);
+                } catch (_) {}
+                setRowStatus(leadId, '', '');
+                return;
+            }
+
+            try {
+                window.localStorage.setItem(DRAFT_PREFIX + leadId, JSON.stringify({
+                    stage: currentStage,
+                    label: currentLabel,
+                    rejection_reason: currentReason,
+                    baseStage: serverStage,
+                    baseLabel: serverLabel,
+                    baseReason: serverReason,
+                    ts: Date.now()
+                }));
+                setRowStatus(leadId, 'Draft (klik OK)', 'is-draft');
+            } catch (_) {}
+        }
+
+        document.querySelectorAll('form[id^="crm-lead-"]').forEach((form) => {
+            const leadId = form.id.replace('crm-lead-', '');
+            const controls = getRowControls(leadId);
+            if (!controls.stage || !controls.label) return;
+
+            controls.stage.dataset.serverValue = controls.stage.value;
+            controls.label.dataset.serverValue = controls.label.value;
+            if (controls.reason) {
+                controls.reason.dataset.serverValue = controls.reason.value;
+            }
+
+            // Restore unsaved draft if the page refreshed while agent was still working on the row
+            try {
+                const rawDraft = window.localStorage.getItem(DRAFT_PREFIX + leadId);
+                if (rawDraft) {
+                    const draft = JSON.parse(rawDraft);
+                    const sameAsServer = draft
+                        && draft.stage === controls.stage.dataset.serverValue
+                        && (draft.label || '') === controls.label.dataset.serverValue
+                        && (draft.rejection_reason || '') === (controls.reason ? controls.reason.dataset.serverValue : '');
+
+                    if (sameAsServer) {
+                        window.localStorage.removeItem(DRAFT_PREFIX + leadId);
+                    } else if (draft && draft.stage) {
+                        controls.stage.value = draft.stage;
+                        controls.label.value = draft.label || '';
+                        controls.stage.dispatchEvent(new Event('change', { bubbles: true }));
+                        if (controls.reason && typeof draft.rejection_reason === 'string') {
+                            controls.reason.value = draft.rejection_reason;
+                        }
+                        setRowStatus(leadId, 'Draft dipulihkan • klik OK', 'is-draft');
+                    }
+                }
+            } catch (_) {}
+
+            controls.stage.addEventListener('change', () => saveLeadDraft(leadId));
+            controls.label.addEventListener('change', () => saveLeadDraft(leadId));
+            if (controls.reason) {
+                controls.reason.addEventListener('input', () => saveLeadDraft(leadId));
+            }
+
+            form.addEventListener('submit', (e) => {
+                e.preventDefault();
+                const submitBtn = form.querySelector('.crm-save');
+                const originalLabel = submitBtn ? submitBtn.textContent : 'OK';
+                if (submitBtn) {
+                    submitBtn.disabled = true;
+                    submitBtn.textContent = '...';
+                }
+                setRowStatus(leadId, 'Menyimpan...', 'is-draft');
+
+                const formData = new FormData(form);
+                fetch(form.action, {
+                    method: 'POST',
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'Accept': 'application/json'
+                    },
+                    body: formData
+                })
+                    .then((r) => r.json().catch(() => ({ ok: false, message: 'Respon server tidak valid.' })))
+                    .then((res) => {
+                        if (submitBtn) {
+                            submitBtn.disabled = false;
+                            submitBtn.textContent = originalLabel;
+                        }
+                        if (!res || !res.ok) {
+                            const msg = (res && res.message) || 'Gagal menyimpan follow-up baris ini.';
+                            setRowStatus(leadId, 'Gagal simpan', 'is-error');
+                            showToast(msg, true);
+                            return;
+                        }
+
+                        if (res.lead) {
+                            updateTableRowDom(leadId, res.lead, res.logs || []);
+                        }
+                        const fileInputRow = document.querySelector('input[type="file"][name="follow_up_image"][form="crm-lead-' + leadId + '"]');
+                        if (fileInputRow) {
+                            fileInputRow.value = '';
+                        }
+                        clearLeadDraft(leadId);
+                        setRowStatus(leadId, '✔ Tersimpan', 'is-saved');
+                        showToast('✔ ' + (res.message || 'Hasil follow-up tersimpan tanpa refresh!'));
+                    })
+                    .catch(() => {
+                        if (submitBtn) {
+                            submitBtn.disabled = false;
+                            submitBtn.textContent = originalLabel;
+                        }
+                        setRowStatus(leadId, 'Gagal koneksi', 'is-error');
+                        showToast('Gagal menyimpan ke server CRM.', true);
+                    });
+            });
+        });
     })();
     </script>
 

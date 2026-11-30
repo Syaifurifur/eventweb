@@ -3909,11 +3909,26 @@ a.calendar-event:focus-visible {
 .crm-nav a,
 .crm-nav button {
     min-height: 34px;
-    padding: 5px 4px;
+    padding: 5px 8px;
     border: 0;
+    border-radius: 6px;
     background: transparent;
     color: inherit;
     cursor: pointer;
+    text-decoration: none;
+    font-size: 13.5px;
+    font-weight: 600;
+}
+
+.crm-nav a:hover {
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+.crm-nav a.is-active {
+    background: rgba(255, 255, 255, 0.22);
+    color: #ffffff;
+    font-weight: 700;
 }
 
 .crm-content {
@@ -4282,8 +4297,8 @@ a.calendar-event:focus-visible {
 
 .crm-main-grid {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 444px;
-    gap: 24px;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 20px;
     align-items: start;
 }
 
@@ -4347,20 +4362,20 @@ a.calendar-event:focus-visible {
 
 .crm-filter-bar {
     display: grid;
-    grid-template-columns: minmax(220px, 1.25fr) repeat(4, minmax(150px, 1fr));
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
     gap: 10px;
-    padding: 24px 22px 10px;
+    padding: 16px 18px 10px;
 }
 
 .crm-filter-bar .control {
-    min-height: 41px;
+    min-height: 38px;
 }
 
 .crm-check-filter {
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 41px;
+    min-height: 38px;
     padding: 0 12px;
     border: 1px solid #f6b319;
     border-radius: 8px;
@@ -4376,18 +4391,18 @@ a.calendar-event:focus-visible {
 
 .crm-table-wrap {
     overflow-x: auto;
-    padding: 6px 22px 26px;
+    padding: 6px 18px 24px;
 }
 
 .crm-table {
     width: 100%;
-    min-width: 1410px;
+    min-width: 1120px;
     border-collapse: collapse;
 }
 
 .crm-table th,
 .crm-table td {
-    padding: 12px 10px;
+    padding: 10px 8px;
     border-bottom: 1px solid #dbe1ea;
     text-align: left;
     vertical-align: middle;
@@ -4456,9 +4471,9 @@ a.calendar-event:focus-visible {
 
 .crm-inline-select {
     width: max-content;
-    max-width: 170px;
+    max-width: 145px;
     min-height: 28px;
-    padding: 4px 8px;
+    padding: 4px 6px;
     border: 0;
     border-radius: 6px;
     background: #eef2f7;
@@ -4473,8 +4488,8 @@ a.calendar-event:focus-visible {
 }
 
 .crm-label-reason {
-    width: 190px;
-    min-height: 48px;
+    width: 155px;
+    min-height: 44px;
     resize: vertical;
     padding: 7px 9px;
     border: 1px solid #cfd7e3;

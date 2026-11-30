@@ -426,7 +426,7 @@
             const query = normalizeSearchText(input.value);
 
             if (query === '') {
-                return [];
+                return options.slice(0, 12);
             }
 
             const queryTokens = query.split(/\s+/).filter(Boolean);
@@ -447,7 +447,7 @@
                 .filter((result) => result.matchedTokens === queryTokens.length)
                 .sort((a, b) => b.score - a.score)
                 .map((result) => result.option)
-                .slice(0, 8);
+                .slice(0, 12);
         };
 
         const renderSuggestions = () => {
@@ -467,7 +467,7 @@
                 emptyState.hidden = !hasQuery || matches.length > 0;
             }
 
-            suggestions.hidden = !hasQuery || (matches.length === 0 && !emptyState);
+            suggestions.hidden = matches.length === 0 && (!hasQuery || !emptyState);
         };
 
         const syncEventId = () => {
