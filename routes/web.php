@@ -41,6 +41,7 @@ Route::prefix('crm')->middleware('crm.auth')->group(function (): void {
     Route::post('leads/upload', [CrmController::class, 'uploadLeads']);
     Route::post('leads/assign', [CrmController::class, 'assignLeads']);
     Route::post('leads/auto-assign', [CrmController::class, 'autoAssignLeads']);
+    Route::post('leads/rebalance', [CrmController::class, 'rebalanceLeads']);
     Route::post('leads/{id}/update', [CrmController::class, 'updateLead'])->whereNumber('id');
     Route::post('leads/{id}/delete', [CrmController::class, 'deleteLead'])->whereNumber('id');
     Route::get('leads/{id}/chat', [CrmController::class, 'leadChatData'])->whereNumber('id');

@@ -274,6 +274,7 @@ class CrmController extends BaseController
             'crmUser' => session('crmUser'),
             'isAdmin' => $isAdmin,
             'isSuperAdmin' => $this->isSuperAdmin(),
+            'canRebalance' => $this->canRebalanceLeads(),
             'defaultPmbPeriod' => $defaultPmbPeriod,
             'availablePmbPeriods' => $availablePmbPeriods,
             'selectedPmbPeriod' => $selectedPmbPeriod,
@@ -414,6 +415,7 @@ class CrmController extends BaseController
             'title' => 'Monitoring Agent',
             'crmUser' => session('crmUser'),
             'isAdmin' => $isAdmin,
+            'canRebalance' => $this->canRebalanceLeads(),
             'campusScope' => $currentCrmCampusId,
             'availablePmbPeriods' => $availablePmbPeriods,
             'selectedPmbPeriod' => $selectedPmbPeriod,
@@ -1136,6 +1138,318 @@ class CrmController extends BaseController
             ->to($redirectUrl)
             ->with('success', $message)
             ->with('auto_assign_summary', $summaryPayload);
+    }
+
+    public function rebalanceLeads()
+    {
+        $rawReturnUrl = trim((string) $this->request->getPost('return_url'));
+        $crmBaseUrl = site_url('crm');
+        $redirectUrl = ($rawReturnUrl !== '' && str_starts_with($rawReturnUrl, $crmBaseUrl))
+            ? $rawReturnUrl
+            : $crmBaseUrl;
+
+        if (! $this->canRebalanceLeads()) {
+            return redirect()->to($redirectUrl)->with('error', 'Fitur Bagi Rata Ulang (Rebalance) khusus untuk Superadmin dan Kepala Kampus.');
+        }
+
+        $campusScope = $this->currentCrmCampusId();
+        $postedCampusId = (int) $this->request->getPost('campus_id');
+        $effectiveCampusId = $campusScope ?? ($postedCampusId > 0 ? $postedCampusId : null);
+        $pmbPeriod = trim((string) $this->request->getPost('pmb_period'));
+        $eventId = (int) $this->request->getPost('event_id');
+
+        $agents = $this->crmAgentOptions($effectiveCampusId, true);
+        $agentsByCampus = [];
+        $agentById = [];
+        foreach ($agents as $agent) {
+            $agentId = (int) ($agent['id'] ?? 0);
+            if ($agentId <= 0) {
+                continue;
+            }
+            $agentById[$agentId] = $agent;
+            $agentsByCampus[(int) ($agent['campus_id'] ?? 0)][] = $agent;
+        }
+
+        $hasEligibleCampus = false;
+        foreach ($agentsByCampus as $campusAgentsList) {
+            if (count($campusAgentsList) >= 2) {
+                $hasEligibleCampus = true;
+                break;
+            }
+        }
+        if (! $hasEligibleCampus) {
+            return redirect()->to($redirectUrl)->with('error', 'Minimal diperlukan 2 user Agent aktif pada kampus yang sama untuk melakukan Bagi Rata Ulang.');
+        }
+
+        $leadsQuery = \Illuminate\Support\Facades\DB::table('crm_leads')
+            ->select(
+                'crm_leads.id',
+                'crm_leads.agent_id',
+                'crm_leads.stage',
+                'crm_leads.label',
+                'crm_leads.rejection_reason',
+                'crm_leads.responded_at',
+                'events.campus_id AS event_campus_id'
+            )
+            ->leftJoin('events', 'events.id', '=', 'crm_leads.event_id')
+            ->whereNull('crm_leads.deleted_at')
+            ->orderBy('crm_leads.id', 'ASC');
+
+        if ($effectiveCampusId !== null) {
+            $leadsQuery->where('events.campus_id', $effectiveCampusId);
+        }
+        if ($eventId > 0) {
+            $leadsQuery->where('crm_leads.event_id', $eventId);
+        }
+        $this->applyPmbPeriodCondition($leadsQuery, $pmbPeriod);
+
+        $leads = $leadsQuery->get()->map(static fn ($row): array => (array) $row)->all();
+        if ($leads === []) {
+            return redirect()->to($redirectUrl)->with('error', 'Tidak ada data CRM pada cakupan ini untuk dibagi rata ulang.');
+        }
+
+        $leadsWithChat = [];
+        if (\Illuminate\Support\Facades\Schema::hasTable('crm_chat_messages')) {
+            $allLeadIds = array_map(static fn (array $row): int => (int) $row['id'], $leads);
+            foreach (array_chunk($allLeadIds, 1000) as $idChunk) {
+                $chatIds = \Illuminate\Support\Facades\DB::table('crm_chat_messages')
+                    ->whereIn('lead_id', $idChunk)
+                    ->distinct()
+                    ->pluck('lead_id');
+                foreach ($chatIds as $chatLeadId) {
+                    $leadsWithChat[(int) $chatLeadId] = true;
+                }
+            }
+        }
+
+        $beforeLoad = [];
+        $totalLoad = [];
+        $movedIn = [];
+        $movedOut = [];
+        $movableByAgent = [];
+        $unassignedByCampus = [];
+        $touchedAgentIds = [];
+        $lockedProtectedCount = 0;
+
+        foreach ($agentById as $aId => $_agentRow) {
+            $beforeLoad[$aId] = 0;
+            $totalLoad[$aId] = 0;
+            $movedIn[$aId] = 0;
+            $movedOut[$aId] = 0;
+            $movableByAgent[$aId] = [];
+        }
+
+        foreach ($leads as $lead) {
+            $leadId = (int) $lead['id'];
+            $campusKey = (int) ($lead['event_campus_id'] ?? 0);
+            $agentId = (int) ($lead['agent_id'] ?? 0);
+
+            if ($agentId <= 0) {
+                if (count($agentsByCampus[$campusKey] ?? []) >= 2) {
+                    $unassignedByCampus[$campusKey][] = $lead;
+                }
+                continue;
+            }
+
+            if (! isset($agentById[$agentId])) {
+                continue;
+            }
+
+            $beforeLoad[$agentId]++;
+            $totalLoad[$agentId]++;
+
+            // Protect followed-up leads: stage !== Tahap 1, labeled, responded, reason filled, or chat history exists.
+            $isFollowedUp = ($lead['stage'] ?? 'Tahap 1') !== 'Tahap 1'
+                || trim((string) ($lead['label'] ?? '')) !== ''
+                || ! empty($lead['responded_at'])
+                || trim((string) ($lead['rejection_reason'] ?? '')) !== ''
+                || isset($leadsWithChat[$leadId]);
+
+            if ($isFollowedUp) {
+                $lockedProtectedCount++;
+                continue;
+            }
+
+            $movableByAgent[$agentId][] = $lead;
+        }
+
+        $leadIdsByNewAgent = [];
+        $logRows = [];
+        $rebalancedAt = date('Y-m-d H:i:s');
+        $actorUserId = (int) session('crmUser.id') ?: null;
+        $totalMoved = 0;
+
+        foreach ($agentsByCampus as $campusKey => $campusAgents) {
+            if (count($campusAgents) < 2) {
+                continue;
+            }
+
+            // 1. Distribute any unassigned fresh leads in this campus to the lowest-load agent first.
+            foreach ($unassignedByCampus[$campusKey] ?? [] as $unassignedLead) {
+                $receiverId = null;
+                foreach ($campusAgents as $candidate) {
+                    $candId = (int) $candidate['id'];
+                    if ($receiverId === null || ($totalLoad[$candId] <=> $totalLoad[$receiverId]) < 0 || ($totalLoad[$candId] === $totalLoad[$receiverId] && $candId < $receiverId)) {
+                        $receiverId = $candId;
+                    }
+                }
+                if ($receiverId === null) {
+                    continue;
+                }
+
+                $receiverName = (string) ($agentById[$receiverId]['full_name'] ?? 'Agent');
+                $totalLoad[$receiverId]++;
+                $movedIn[$receiverId]++;
+                $touchedAgentIds[$receiverId] = true;
+                $leadIdsByNewAgent[$receiverId][] = (int) $unassignedLead['id'];
+                $totalMoved++;
+
+                $logRows[] = [
+                    'lead_id' => (int) $unassignedLead['id'],
+                    'user_id' => $actorUserId,
+                    'action' => 'rebalance',
+                    'old_stage' => $unassignedLead['stage'] ?? null,
+                    'new_stage' => $unassignedLead['stage'] ?? null,
+                    'old_label' => $unassignedLead['label'] ?? null,
+                    'new_label' => $unassignedLead['label'] ?? null,
+                    'old_agent_id' => null,
+                    'new_agent_id' => $receiverId,
+                    'old_rejection_reason' => $unassignedLead['rejection_reason'] ?? null,
+                    'new_rejection_reason' => $unassignedLead['rejection_reason'] ?? null,
+                    'summary' => 'Bagi rata ulang (Rebalance): Unassigned -> ' . $receiverName,
+                    'follow_up_image' => null,
+                    'created_at' => $rebalancedAt,
+                ];
+            }
+
+            // 2. Iteratively move 1 fresh lead from highest-loaded donor (with movable leads) to lowest-loaded receiver.
+            while (true) {
+                $donorId = null;
+                foreach ($campusAgents as $candidate) {
+                    $candId = (int) $candidate['id'];
+                    if (empty($movableByAgent[$candId])) {
+                        continue;
+                    }
+                    if ($donorId === null) {
+                        $donorId = $candId;
+                        continue;
+                    }
+                    $cmpLoad = $totalLoad[$candId] <=> $totalLoad[$donorId];
+                    if ($cmpLoad > 0) {
+                        $donorId = $candId;
+                    } elseif ($cmpLoad === 0) {
+                        $cmpMov = count($movableByAgent[$candId]) <=> count($movableByAgent[$donorId]);
+                        if ($cmpMov > 0 || ($cmpMov === 0 && $candId > $donorId)) {
+                            $donorId = $candId;
+                        }
+                    }
+                }
+
+                $receiverId = null;
+                foreach ($campusAgents as $candidate) {
+                    $candId = (int) $candidate['id'];
+                    if ($receiverId === null || ($totalLoad[$candId] <=> $totalLoad[$receiverId]) < 0 || ($totalLoad[$candId] === $totalLoad[$receiverId] && $candId < $receiverId)) {
+                        $receiverId = $candId;
+                    }
+                }
+
+                if ($donorId === null || $receiverId === null || $donorId === $receiverId) {
+                    break;
+                }
+                if (($totalLoad[$donorId] - $totalLoad[$receiverId]) <= 1) {
+                    break;
+                }
+
+                $leadToMove = array_pop($movableByAgent[$donorId]);
+                $leadId = (int) $leadToMove['id'];
+                $donorName = (string) ($agentById[$donorId]['full_name'] ?? 'Agent');
+                $receiverName = (string) ($agentById[$receiverId]['full_name'] ?? 'Agent');
+
+                $totalLoad[$donorId]--;
+                $totalLoad[$receiverId]++;
+                $movedOut[$donorId]++;
+                $movedIn[$receiverId]++;
+                $touchedAgentIds[$donorId] = true;
+                $touchedAgentIds[$receiverId] = true;
+                $leadIdsByNewAgent[$receiverId][] = $leadId;
+                $totalMoved++;
+
+                $logRows[] = [
+                    'lead_id' => $leadId,
+                    'user_id' => $actorUserId,
+                    'action' => 'rebalance',
+                    'old_stage' => $leadToMove['stage'] ?? null,
+                    'new_stage' => $leadToMove['stage'] ?? null,
+                    'old_label' => $leadToMove['label'] ?? null,
+                    'new_label' => $leadToMove['label'] ?? null,
+                    'old_agent_id' => $donorId,
+                    'new_agent_id' => $receiverId,
+                    'old_rejection_reason' => $leadToMove['rejection_reason'] ?? null,
+                    'new_rejection_reason' => $leadToMove['rejection_reason'] ?? null,
+                    'summary' => 'Bagi rata ulang (Rebalance): ' . $donorName . ' -> ' . $receiverName,
+                    'follow_up_image' => null,
+                    'created_at' => $rebalancedAt,
+                ];
+            }
+        }
+
+        if ($totalMoved === 0) {
+            $infoMsg = 'Distribusi data antar agent pada cakupan ini sudah rata'
+                . ($lockedProtectedCount > 0 ? ' (atau data pada agent kelebihan beban sudah di-follow-up sehingga dilindungi).' : '.');
+
+            return redirect()->to($redirectUrl)->with('success', $infoMsg);
+        }
+
+        foreach ($leadIdsByNewAgent as $targetAgentId => $targetLeadIds) {
+            foreach (array_chunk($targetLeadIds, 500) as $idChunk) {
+                \Illuminate\Support\Facades\DB::table('crm_leads')
+                    ->whereIn('id', $idChunk)
+                    ->update([
+                        'agent_id' => $targetAgentId,
+                        'updated_at' => $rebalancedAt,
+                    ]);
+            }
+        }
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('crm_lead_logs')) {
+            foreach (array_chunk($logRows, 500) as $logChunk) {
+                \Illuminate\Support\Facades\DB::table('crm_lead_logs')->insert($logChunk);
+            }
+        }
+
+        $items = [];
+        foreach ($agentById as $aId => $agentInfo) {
+            $items[] = [
+                'agent_id' => $aId,
+                'agent_name' => (string) ($agentInfo['full_name'] ?? 'Agent'),
+                'campus_name' => (string) ($agentInfo['campus_name'] ?? 'Tanpa Kampus'),
+                'before' => (int) ($beforeLoad[$aId] ?? 0),
+                'after' => (int) ($totalLoad[$aId] ?? 0),
+                'moved_in' => (int) ($movedIn[$aId] ?? 0),
+                'moved_out' => (int) ($movedOut[$aId] ?? 0),
+            ];
+        }
+        usort($items, static function (array $left, array $right): int {
+            return strcmp((string) $left['campus_name'], (string) $right['campus_name'])
+                ?: ((int) $right['after'] <=> (int) $left['after'])
+                ?: strcmp((string) $left['agent_name'], (string) $right['agent_name']);
+        });
+
+        $rebalanceSummary = [
+            'total_moved' => $totalMoved,
+            'locked_protected' => $lockedProtectedCount,
+            'agent_count' => count($items),
+            'pmb_period' => $pmbPeriod !== '' ? $pmbPeriod : 'all',
+            'rebalanced_at' => $rebalancedAt,
+            'items' => $items,
+        ];
+
+        $message = $totalMoved . ' data fresh berhasil dibagi rata ulang ke ' . count($touchedAgentIds) . ' agent (data yang sudah di-follow-up tetap aman dipertahankan).';
+
+        return redirect()
+            ->to($redirectUrl)
+            ->with('success', $message)
+            ->with('rebalance_summary', $rebalanceSummary);
     }
 
     public function updateLead(int $id)
@@ -2284,7 +2598,7 @@ class CrmController extends BaseController
         $query = \Illuminate\Support\Facades\DB::table('crm_leads')
             ->join('crm_lead_logs', function ($join): void {
                 $join->on('crm_lead_logs.lead_id', '=', 'crm_leads.id')
-                    ->where('crm_lead_logs.action', '=', 'auto_assign')
+                    ->whereIn('crm_lead_logs.action', ['auto_assign', 'rebalance'])
                     ->on('crm_lead_logs.new_agent_id', '=', 'crm_leads.agent_id');
             })
             ->leftJoin('events', 'events.id', '=', 'crm_leads.event_id')
@@ -2322,11 +2636,12 @@ class CrmController extends BaseController
             ->leftJoin('crm_users as agent', 'agent.id', '=', 'crm_lead_logs.new_agent_id')
             ->leftJoin('campuses', 'campuses.id', '=', 'agent.campus_id')
             ->whereNull('crm_leads.deleted_at')
-            ->where('crm_lead_logs.action', 'auto_assign')
+            ->whereIn('crm_lead_logs.action', ['auto_assign', 'rebalance'])
             ->whereNotNull('crm_lead_logs.new_agent_id')
-            ->selectRaw("DATE_FORMAT(crm_lead_logs.created_at, '%Y-%m-%d %H:%i') AS minute_bucket, MAX(crm_lead_logs.created_at) AS latest_at, COALESCE(crm_lead_logs.user_id, 0) AS actor_id, COALESCE(actor.full_name, 'Admin CRM') AS actor_name, crm_lead_logs.new_agent_id AS agent_id, COALESCE(agent.full_name, 'Agent CRM') AS agent_name, COALESCE(campuses.name, '') AS campus_name, COUNT(crm_lead_logs.id) AS shared_count")
+            ->selectRaw("DATE_FORMAT(crm_lead_logs.created_at, '%Y-%m-%d %H:%i') AS minute_bucket, MAX(crm_lead_logs.created_at) AS latest_at, crm_lead_logs.action AS action_type, COALESCE(crm_lead_logs.user_id, 0) AS actor_id, COALESCE(actor.full_name, 'Admin CRM') AS actor_name, crm_lead_logs.new_agent_id AS agent_id, COALESCE(agent.full_name, 'Agent CRM') AS agent_name, COALESCE(campuses.name, '') AS campus_name, COUNT(crm_lead_logs.id) AS shared_count")
             ->groupBy(
                 \Illuminate\Support\Facades\DB::raw("DATE_FORMAT(crm_lead_logs.created_at, '%Y-%m-%d %H:%i')"),
+                'crm_lead_logs.action',
                 'crm_lead_logs.user_id',
                 'actor.full_name',
                 'crm_lead_logs.new_agent_id',
@@ -2344,11 +2659,13 @@ class CrmController extends BaseController
         $sessions = [];
         foreach ($query->get() as $row) {
             $bucket = (string) ($row->minute_bucket ?? '');
+            $actionType = (string) ($row->action_type ?? 'auto_assign');
             $actorId = (int) ($row->actor_id ?? 0);
-            $sessionKey = $bucket . '|' . $actorId;
+            $sessionKey = $bucket . '|' . $actionType . '|' . $actorId;
 
             if (! isset($sessions[$sessionKey])) {
                 $sessions[$sessionKey] = [
+                    'action' => $actionType,
                     'timestamp' => (string) ($row->latest_at ?? $bucket),
                     'actor_name' => (string) ($row->actor_name ?: 'Admin CRM'),
                     'total_shared' => 0,
@@ -3601,6 +3918,21 @@ class CrmController extends BaseController
         $crmRole = (string) session('crmUser.role');
         $crmCampus = (int) session('crmUser.campus_id');
         return $crmRole === 'Admin' && $crmCampus === 0;
+    }
+
+    public function canRebalanceLeads(): bool
+    {
+        if (! $this->isCrmAdmin()) {
+            return false;
+        }
+
+        if (session('isLoggedIn')) {
+            $eventHubRole = strtolower(trim((string) preg_replace('/\s+/', ' ', (string) session('user.role'))));
+
+            return in_array($eventHubRole, ['super admin', 'superadmin', 'admin sistem', 'kepala kampus'], true);
+        }
+
+        return (int) session('crmUser.campus_id') === 0;
     }
 
     public function getAvailableCrmPmbPeriods(): array

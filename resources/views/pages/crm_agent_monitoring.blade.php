@@ -5,6 +5,9 @@ $availablePmbPeriods = $availablePmbPeriods ?? [];
 $selectedPmbPeriod = $selectedPmbPeriod ?? 'all';
 $currentUser = $crmUser ?? [];
 $isAdmin = $isAdmin ?? false;
+$canRebalance = ! empty($canRebalance);
+$rebalanceSummary = session('rebalance_summary');
+$monitoringReturnUrl = site_url('crm/monitoring' . ($selectedPmbPeriod !== '' ? '?pmb_period=' . urlencode($selectedPmbPeriod) : ''));
 $scopeText = $isAdmin
     ? (($campusScope ?? null) !== null ? 'Kampus pelaksana sesuai akun (Kepala Kampus)' : 'Semua kampus (Admin)')
     : 'Data agent yang sedang login';
@@ -23,6 +26,37 @@ $summary = [
     @include('components.crm_topbar', ['crmActivePage' => 'monitoring', 'currentUser' => $currentUser, 'isAdmin' => $isAdmin])
 
     <main class="crm-content">
+        <?php if (session('success')): ?>
+            <div class="alert success"><?= esc(session('success')) ?></div>
+        <?php endif; ?>
+        <?php if (session('error')): ?>
+            <div class="alert error"><?= esc(session('error')) ?></div>
+        <?php endif; ?>
+
+        <?php if ($canRebalance && is_array($rebalanceSummary) && ! empty($rebalanceSummary['items'])): ?>
+            <section style="background:linear-gradient(135deg, #eef2ff 0%, #f0f9ff 100%); border:1px solid #93c5fd; border-radius:14px; padding:16px 18px; margin-bottom:18px;" aria-label="Ringkasan Hasil Bagi Rata Ulang">
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:10px;">
+                    <strong style="font-size:15px; color:#1e3a8a;">
+                        🔄 Hasil Bagi Rata Ulang (Rebalance): <?= esc((string) ($rebalanceSummary['total_moved'] ?? 0)) ?> Data Fresh Dipindahkan
+                    </strong>
+                    <span style="font-size:12px; color:#1d4ed8;">
+                        <?= esc((string) ($rebalanceSummary['locked_protected'] ?? 0)) ?> data yang sudah di-follow-up tetap aman
+                    </span>
+                </div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px;">
+                    <?php foreach ($rebalanceSummary['items'] as $rebItem): ?>
+                        <div style="background:#ffffff; border:1px solid #bfdbfe; border-radius:10px; padding:10px 12px;">
+                            <strong style="display:block; font-size:13px; color:#0f172a;"><?= esc($rebItem['agent_name'] ?? 'Agent') ?></strong>
+                            <small style="display:block; font-size:11px; color:#64748b;"><?= esc($rebItem['campus_name'] ?? '-') ?></small>
+                            <div style="margin-top:4px; font-size:12px; color:#1e293b;">
+                                <?= esc((string) ($rebItem['before'] ?? 0)) ?> &rarr; <strong><?= esc((string) ($rebItem['after'] ?? 0)) ?> data</strong>
+                            </div>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </section>
+        <?php endif; ?>
+
         <section class="crm-monitor-hero">
             <div>
                 <span>Monitoring Agent &amp; Distribusi Data</span>
@@ -38,17 +72,29 @@ $summary = [
             </div>
         </section>
 
-        <?php if ($availablePmbPeriods !== []): ?>
-            <div style="background: var(--surface, #ffffff); border: 1px solid var(--line, #e2e8f0); border-radius: 12px; padding: 12px 16px; margin-bottom: 18px; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                <span style="font-size:13px; font-weight:700; color:var(--ink, #1e293b);">🎯 Klaster Masa PMB:</span>
-                <a href="<?= site_url('crm/monitoring?pmb_period=all') ?>" class="<?= $selectedPmbPeriod === 'all' ? 'primary-button compact-button' : 'ghost-button compact-button' ?>">
-                    Semua Klaster PMB
-                </a>
-                <?php foreach ($availablePmbPeriods as $pKey => $pLabel): ?>
-                    <a href="<?= site_url('crm/monitoring?pmb_period=' . urlencode($pKey)) ?>" class="<?= $selectedPmbPeriod === $pKey ? 'primary-button compact-button' : 'ghost-button compact-button' ?>">
-                        <?= esc($pLabel) ?>
+        <?php if ($availablePmbPeriods !== [] || $canRebalance): ?>
+            <div style="background: var(--surface, #ffffff); border: 1px solid var(--line, #e2e8f0); border-radius: 12px; padding: 12px 16px; margin-bottom: 18px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
+                <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                    <span style="font-size:13px; font-weight:700; color:var(--ink, #1e293b);">🎯 Klaster Masa PMB:</span>
+                    <a href="<?= site_url('crm/monitoring?pmb_period=all') ?>" class="<?= $selectedPmbPeriod === 'all' ? 'primary-button compact-button' : 'ghost-button compact-button' ?>">
+                        Semua Klaster PMB
                     </a>
-                <?php endforeach; ?>
+                    <?php foreach ($availablePmbPeriods as $pKey => $pLabel): ?>
+                        <a href="<?= site_url('crm/monitoring?pmb_period=' . urlencode($pKey)) ?>" class="<?= $selectedPmbPeriod === $pKey ? 'primary-button compact-button' : 'ghost-button compact-button' ?>">
+                            <?= esc($pLabel) ?>
+                        </a>
+                    <?php endforeach; ?>
+                </div>
+                <?php if ($canRebalance): ?>
+                    <form action="<?= site_url('crm/leads/rebalance') ?>" method="post" class="inline-form" onsubmit="return confirm('Khusus Superadmin &amp; Kepala Kampus: Bagi rata ulang data antar agent aktif pada klaster PMB ini?\n\nHanya data FRESH (Tahap 1 &amp; belum di-follow-up) yang dipindahkan agar progres agent lain tetap aman.');">
+                        <?= csrf_field() ?>
+                        <input type="hidden" name="pmb_period" value="<?= esc($selectedPmbPeriod, 'attr') ?>">
+                        <input type="hidden" name="return_url" value="<?= esc($monitoringReturnUrl, 'attr') ?>">
+                        <button type="submit" class="primary-button compact-button" style="background:#4f46e5; border-color:#4f46e5; font-weight:700;">
+                            🔄 Bagi Rata Ulang (Rebalance)
+                        </button>
+                    </form>
+                <?php endif; ?>
             </div>
         <?php endif; ?>
 
@@ -147,6 +193,10 @@ $summary = [
                             <article style="background:var(--surface, #ffffff); border:1px solid var(--line, #e2e8f0); border-radius:10px; padding:14px 16px;">
                                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
                                     <div>
+                                        <?php $isRebalanceLog = (($history['action'] ?? 'auto_assign') === 'rebalance'); ?>
+                                        <span style="display:inline-block; margin-right:6px; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:800; <?= $isRebalanceLog ? 'background:#eef2ff; color:#4338ca; border:1px solid #c7d2fe;' : 'background:#ecfdf5; color:#047857; border:1px solid #a7f3d0;' ?>">
+                                            <?= $isRebalanceLog ? '🔄 Bagi Rata Ulang' : '⚖️ Auto Assign' ?>
+                                        </span>
                                         <strong style="font-size:13.5px; color:var(--ink, #0f172a);">
                                             <?= esc(! empty($history['timestamp']) ? date('d M Y, H.i', strtotime((string) $history['timestamp'])) : '-') ?>
                                         </strong>

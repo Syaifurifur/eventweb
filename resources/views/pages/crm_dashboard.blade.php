@@ -15,9 +15,11 @@ $defaultPmbPeriod = $defaultPmbPeriod ?? 'September 2025 - September 2026';
 $selectedPmbPeriod = $selectedPmbPeriod ?? 'September 2025 - September 2026';
 $pmbPeriodCounts = $pmbPeriodCounts ?? [];
 $isSuperAdmin = $isSuperAdmin ?? false;
+$canRebalance = ! empty($canRebalance);
 $agentDistribution = $agentDistribution ?? [];
 $autoAssignHistoryCount = (int) ($autoAssignHistoryCount ?? 0);
 $autoAssignSummary = session('auto_assign_summary');
+$rebalanceSummary = session('rebalance_summary');
 $selectedCount = 0;
 $leadPagination = $leadPagination ?? [
     'current' => 1,
@@ -720,6 +722,49 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             </section>
         <?php endif; ?>
 
+        <?php if ($canRebalance && is_array($rebalanceSummary) && ! empty($rebalanceSummary['items'])): ?>
+            <section style="background:linear-gradient(135deg, #eef2ff 0%, #f0f9ff 100%); border:1px solid #93c5fd; border-radius:14px; padding:16px 18px; margin-bottom:16px; box-shadow:0 4px 14px rgba(37,99,235,0.08);" aria-label="Ringkasan Hasil Bagi Rata Ulang">
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+                    <div>
+                        <strong style="display:block; font-size:15px; color:#1e3a8a;">
+                            🔄 Hasil Bagi Rata Ulang (Rebalance): <?= esc((string) ($rebalanceSummary['total_moved'] ?? 0)) ?> Data Fresh Dipindahkan
+                        </strong>
+                        <span style="font-size:12px; color:#1d4ed8;">
+                            Waktu: <?= esc(date('d M Y, H.i', strtotime((string) ($rebalanceSummary['rebalanced_at'] ?? 'now')))) ?>
+                            • <?= esc((string) ($rebalanceSummary['locked_protected'] ?? 0)) ?> data yang sudah di-follow-up tetap aman dipertahankan
+                        </span>
+                    </div>
+                    <a href="<?= site_url('crm/monitoring?pmb_period=' . urlencode($selectedPmbPeriod) . '#riwayat-auto-assign') ?>" class="ghost-button compact-button" style="border-color:#3b82f6; color:#1d4ed8; background:#ffffff; font-weight:700;">
+                        📊 Buka Monitoring &amp; Riwayat &rarr;
+                    </a>
+                </div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(235px, 1fr)); gap:10px;">
+                    <?php foreach ($rebalanceSummary['items'] as $rebItem): ?>
+                        <div style="background:#ffffff; border:1px solid #bfdbfe; border-radius:10px; padding:10px 12px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                            <div style="min-width:0;">
+                                <strong style="display:block; font-size:13px; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"><?= esc($rebItem['agent_name'] ?? 'Agent') ?></strong>
+                                <small style="display:block; font-size:11px; color:#64748b;"><?= esc($rebItem['campus_name'] ?? '-') ?></small>
+                                <div style="margin-top:4px; font-size:11.5px; color:#1e293b; font-weight:700;">
+                                    <?= esc((string) ($rebItem['before'] ?? 0)) ?> &rarr; <strong><?= esc((string) ($rebItem['after'] ?? 0)) ?> data</strong>
+                                </div>
+                                <?php if (! empty($rebItem['moved_in'])): ?>
+                                    <span style="display:inline-block; margin-top:3px; padding:1px 7px; border-radius:999px; background:#dcfce7; color:#166534; font-size:10.5px; font-weight:800;">
+                                        +<?= esc((string) $rebItem['moved_in']) ?> masuk
+                                    </span>
+                                <?php endif; ?>
+                                <?php if (! empty($rebItem['moved_out'])): ?>
+                                    <span style="display:inline-block; margin-top:3px; padding:1px 7px; border-radius:999px; background:#fef3c7; color:#92400e; font-size:10.5px; font-weight:800;">
+                                        -<?= esc((string) $rebItem['moved_out']) ?> dipindah
+                                    </span>
+                                <?php endif; ?>
+                            </div>
+                            <a href="<?= esc($quickFilterUrl(['agent_id' => (string) ($rebItem['agent_id'] ?? ''), 'unassigned' => ''])) ?>" class="ghost-button compact-button" style="font-size:11px; padding:5px 9px; white-space:nowrap;">Lihat</a>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </section>
+        <?php endif; ?>
+
         <!-- AI CRM Copilot & Smart Prioritizer Banner -->
         <section class="crm-ai-copilot-banner" aria-label="AI CRM Copilot">
             <div class="crm-ai-copilot-top">
@@ -932,7 +977,7 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                     $totalAutoSharedScope = array_sum(array_map(static fn (array $r): int => (int) ($r['auto_assigned'] ?? 0), $agentDistribution));
                     $totalAssignedScope = array_sum(array_map(static fn (array $r): int => (int) ($r['assigned'] ?? 0), $agentDistribution));
                 ?>
-                <details style="background:var(--surface, #ffffff); border:1px solid var(--line, #e2e8f0); border-radius:12px; padding:12px 16px; margin-bottom:16px; box-shadow:0 2px 6px rgba(15,23,42,0.04);" <?= ! empty($autoAssignSummary) ? 'open' : '' ?>>
+                <details style="background:var(--surface, #ffffff); border:1px solid var(--line, #e2e8f0); border-radius:12px; padding:12px 16px; margin-bottom:16px; box-shadow:0 2px 6px rgba(15,23,42,0.04);" <?= (! empty($autoAssignSummary) || ! empty($rebalanceSummary)) ? 'open' : '' ?>>
                     <summary style="cursor:pointer; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; font-size:13.5px; font-weight:800; color:var(--ink, #0f172a); list-style:none;">
                         <span>
                             ⚖️ Distribusi Data Agent &amp; Auto Assign (<?= esc((string) count($agentDistribution)) ?> Agent Aktif •
@@ -1017,6 +1062,16 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                                     <input type="hidden" name="return_url" value="<?= esc($currentListUrl, 'attr') ?>">
                                     <button class="crm-warning-button compact-button" type="submit" title="Bagikan data yang belum di-assign secara rata ke seluruh agent aktif sesuai kampus">⚖️ Auto Assign Rata</button>
                                 </form>
+                                <?php if ($canRebalance): ?>
+                                    <form action="<?= site_url('crm/leads/rebalance') ?>" method="post" class="inline-form" onsubmit="return confirm('Khusus Superadmin &amp; Kepala Kampus: Bagi rata ulang beban data antar agent aktif?\n\nHanya data FRESH (Tahap 1 &amp; belum ada label/respon/chat) dari agent berlebih yang akan dipindahkan. Data yang sudah di-follow-up TIDAK akan dipindahkan.');">
+                                        <?= csrf_field() ?>
+                                        <input type="hidden" name="pmb_period" value="<?= esc($selectedPmbPeriod, 'attr') ?>">
+                                        <input type="hidden" name="event_id" value="<?= esc($filters['event_id'] ?? '', 'attr') ?>">
+                                        <input type="hidden" name="campus_id" value="<?= esc($filters['campus_id'] ?? '', 'attr') ?>">
+                                        <input type="hidden" name="return_url" value="<?= esc($currentListUrl, 'attr') ?>">
+                                        <button class="primary-button compact-button" type="submit" style="background:#4f46e5; border-color:#4f46e5; font-weight:700;" title="Khusus Superadmin &amp; Kepala Kampus: Bagi rata ulang data fresh yang sudah terlanjur timpang antar agent">🔄 Bagi Rata Ulang</button>
+                                    </form>
+                                <?php endif; ?>
                             </div>
                         <?php endif; ?>
                     </div>
