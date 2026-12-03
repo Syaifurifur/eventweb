@@ -389,11 +389,27 @@
             return;
         }
 
+        const normalizeExact = (value) => (value || '')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .toLowerCase();
+
+        const emitSelectionChange = () => {
+            combo.dispatchEvent(new CustomEvent('crm-event-selected', {
+                bubbles: true,
+                detail: {
+                    id: hidden.value || '',
+                    label: input.value.trim(),
+                },
+            }));
+        };
+
         const setSelectedEvent = (option) => {
-            input.value = option.dataset.label || option.textContent.trim();
+            input.value = (option.dataset.label || option.textContent).replace(/\s+/g, ' ').trim();
             hidden.value = option.dataset.id || '';
             input.setCustomValidity('');
             suggestions.hidden = true;
+            emitSelectionChange();
         };
 
         const normalizeSearchText = (value) => value
@@ -470,20 +486,54 @@
             suggestions.hidden = matches.length === 0 && (!hasQuery || !emptyState);
         };
 
-        const syncEventId = () => {
-            const query = input.value.trim().toLowerCase();
+        const findMatchingOption = () => {
+            const query = normalizeExact(input.value);
+            if (query === '') {
+                return null;
+            }
+
+            const currentId = (hidden.value || '').trim();
+            if (currentId !== '') {
+                const byId = options.find((option) => (option.dataset.id || '') === currentId);
+                if (byId && normalizeExact(byId.dataset.label || '') === query) {
+                    return byId;
+                }
+            }
+
+            const exactLabel = options.find((option) => normalizeExact(option.dataset.label || '') === query);
+            if (exactLabel) {
+                return exactLabel;
+            }
+
+            // Also match exact event code (e.g. "EVT-3846")
+            return options.find((option) => {
+                const labelNorm = normalizeExact(option.dataset.label || '');
+                const codePart = labelNorm.split(' - ')[0] || '';
+                return codePart !== '' && codePart === query;
+            }) || null;
+        };
+
+        const syncEventId = (openDropdown = true) => {
+            const query = normalizeExact(input.value);
             input.setCustomValidity('');
 
             if (query === '') {
                 hidden.value = '';
-                renderSuggestions();
+                if (openDropdown) {
+                    renderSuggestions();
+                } else {
+                    suggestions.hidden = true;
+                }
+                emitSelectionChange();
                 return null;
             }
 
-            const exact = options.find((option) => (option.dataset.label || '').toLowerCase() === query);
-            const selected = exact || null;
-            hidden.value = selected ? selected.dataset.id || '' : '';
-            renderSuggestions();
+            const selected = findMatchingOption();
+            hidden.value = selected ? (selected.dataset.id || '') : '';
+            if (openDropdown) {
+                renderSuggestions();
+            }
+            emitSelectionChange();
 
             return selected;
         };
@@ -493,26 +543,38 @@
                 event.preventDefault();
                 setSelectedEvent(option);
             });
+            option.addEventListener('click', (event) => {
+                event.preventDefault();
+                setSelectedEvent(option);
+            });
         });
 
-        input.addEventListener('input', syncEventId);
-        input.addEventListener('change', syncEventId);
+        input.addEventListener('input', () => syncEventId(true));
+        input.addEventListener('change', () => syncEventId(false));
         input.addEventListener('focus', renderSuggestions);
         input.addEventListener('blur', () => {
             window.setTimeout(() => {
                 suggestions.hidden = true;
-            }, 120);
+            }, 160);
         });
         input.form?.addEventListener('submit', (event) => {
-            if (syncEventId()) {
+            if (syncEventId(false)) {
                 return;
             }
 
-            input.setCustomValidity('Pilih event dari hasil pencarian.');
-            input.reportValidity();
+            const candidates = matchingOptions();
+            if (input.value.trim() !== '' && candidates.length === 1) {
+                setSelectedEvent(candidates[0]);
+                return;
+            }
+
             event.preventDefault();
+            input.focus();
+            renderSuggestions();
+            input.setCustomValidity('Pilih salah satu event dari daftar pencarian di atas.');
+            input.reportValidity();
         });
-        syncEventId();
+        syncEventId(false);
     });
 
     const updateCrmSelectedCount = () => {

@@ -15,7 +15,7 @@ foreach ($events as $event) {
     }
 }
 $selectedUploadEventLabel = $selectedUploadEvent
-    ? trim(($selectedUploadEvent['code'] ?? '') . ' - ' . ($selectedUploadEvent['title'] ?? ''))
+    ? trim((string) preg_replace('/\s+/', ' ', ($selectedUploadEvent['code'] ?? '') . ' - ' . ($selectedUploadEvent['title'] ?? '')))
     : '';
 ?>
 <!DOCTYPE html>
@@ -61,9 +61,12 @@ $selectedUploadEventLabel = $selectedUploadEvent
                             required
                         >
                         <input type="hidden" name="event_id" value="<?= esc($selectedEventId, 'attr') ?>" data-crm-event-id>
+                        <small id="crm-upload-event-status" style="font-size:11.5px; font-weight:600; color:<?= $selectedEventId !== '' ? '#059669' : '#64748b' ?>;">
+                            <?= $selectedEventId !== '' ? '✓ Event dipilih: ' . esc($selectedUploadEventLabel) : 'Klik kolom di atas lalu pilih event dari daftar saran.' ?>
+                        </small>
                         <div class="crm-event-suggestions" data-crm-event-suggestions hidden>
                             <?php foreach ($events as $event): ?>
-                                <?php $eventLabel = trim(($event['code'] ?? '') . ' - ' . ($event['title'] ?? '')); ?>
+                                <?php $eventLabel = trim((string) preg_replace('/\s+/', ' ', ($event['code'] ?? '') . ' - ' . ($event['title'] ?? ''))); ?>
                                 <button
                                     type="button"
                                     data-crm-event-option
@@ -150,10 +153,27 @@ $selectedUploadEventLabel = $selectedUploadEvent
 
     <script>
     (function () {
+        const form = document.getElementById('crm-upload-page-form');
+        const submitBtn = form ? form.querySelector('.crm-upload-button') : null;
+        const eventCombobox = form ? form.querySelector('[data-crm-event-combobox]') : null;
+        const eventStatus = document.getElementById('crm-upload-event-status');
         const dropzone = document.getElementById('crm-page-dropzone');
         const fileInput = document.getElementById('crm-upload-file-input');
         const fileStatus = document.getElementById('crm-upload-file-status');
         if (!dropzone || !fileInput || !fileStatus) return;
+
+        if (eventCombobox && eventStatus) {
+            eventCombobox.addEventListener('crm-event-selected', (e) => {
+                const detail = e.detail || {};
+                if (detail.id) {
+                    eventStatus.textContent = '✓ Event dipilih: ' + (detail.label || detail.id);
+                    eventStatus.style.color = '#059669';
+                } else {
+                    eventStatus.textContent = 'Klik kolom di atas lalu pilih event dari daftar saran.';
+                    eventStatus.style.color = '#64748b';
+                }
+            });
+        }
 
         const updateLabel = () => {
             if (fileInput.files && fileInput.files[0]) {
@@ -162,7 +182,7 @@ $selectedUploadEventLabel = $selectedUploadEvent
                 fileStatus.textContent = 'File siap diupload: ' + f.name + ' (' + kb + ' KB)';
                 fileStatus.style.color = '#059669';
             } else {
-                fileStatus.textContent = 'Belum ada file dipilih';
+                fileStatus.textContent = 'Belum ada file dipilih (maksimal sesuai batas server)';
                 fileStatus.style.color = '#64748b';
             }
         };
@@ -192,6 +212,16 @@ $selectedUploadEventLabel = $selectedUploadEvent
                 updateLabel();
             }
         });
+
+        if (form && submitBtn) {
+            form.addEventListener('submit', (e) => {
+                if (e.defaultPrevented) return;
+                const hiddenId = form.querySelector('[data-crm-event-id]');
+                if (!hiddenId || !hiddenId.value) return;
+                submitBtn.disabled = true;
+                submitBtn.textContent = '⏳ Mengupload & memproses...';
+            });
+        }
     })();
     </script>
     <x-script />

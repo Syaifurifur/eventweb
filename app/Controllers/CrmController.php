@@ -525,42 +525,58 @@ class CrmController extends BaseController
             return redirect()->to(site_url('crm/upload'))->withInput()->with('error', 'Format file harus Excel (.xlsx / .xls) atau CSV.');
         }
 
-        if ($extension === 'xls') {
-            $headerBytes = @file_get_contents($file->getTempName(), false, null, 0, 8);
-            if (is_string($headerBytes) && str_starts_with($headerBytes, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")) {
-                return redirect()->to(site_url('crm/upload'))->withInput()->with('error', 'Format Excel lama (.xls biner 97–2003) tidak didukung parser langsung. Silakan Save As file Anda ke format .xlsx atau .csv lalu upload ulang.');
-            }
+        $tmpPath = $file->getTempName();
+        $headerBytes = @file_get_contents($tmpPath, false, null, 0, 8);
+        if (is_string($headerBytes) && str_starts_with($headerBytes, "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1")) {
+            return redirect()->to(site_url('crm/upload'))->withInput()->with('error', 'Format Excel lama (.xls biner 97–2003) tidak didukung parser langsung. Silakan Save As file Anda ke format .xlsx atau .csv lalu upload ulang.');
         }
 
-        $rows = match ($extension) {
-            'xlsx' => $this->readXlsxRows($file->getTempName()),
-            'xls' => $this->readXlsRows($file->getTempName()),
-            default => $this->readCsvRows($file->getTempName()),
-        };
+        if (is_string($headerBytes) && str_starts_with($headerBytes, "PK\x03\x04")) {
+            $rows = $this->readXlsxRows($tmpPath);
+        } elseif ($extension === 'xls') {
+            $rows = $this->readXlsRows($tmpPath);
+        } elseif ($extension === 'xlsx') {
+            $rows = $this->readXlsxRows($tmpPath);
+            if ($rows === []) {
+                $rows = $this->readXlsRows($tmpPath);
+            }
+        } else {
+            $rows = $this->readCsvRows($tmpPath);
+        }
 
         if ($rows === []) {
             return redirect()->to(site_url('crm/upload'))->withInput()->with('error', 'File tidak berisi data yang bisa dibaca. Pastikan terdapat kolom Nama Siswa.');
         }
 
         $defaultPeriod = \App\Models\SystemSettingModel::getSetting('crm_default_pmb_period', 'September 2025 - September 2026');
-        $pmbPeriod = trim((string) $this->request->getPost('pmb_period')) ?: $defaultPeriod;
+        $pmbPeriod = mb_substr(trim((string) $this->request->getPost('pmb_period')) ?: $defaultPeriod, 0, 80);
+        $uploadedBy = (int) session('crmUser.id');
 
+        $batchModel = new CrmUploadBatchModel();
         $batchCode = 'BATCH_' . date('YmdHis') . '_' . random_int(100, 999);
-        $batchId = (new CrmUploadBatchModel())->insert([
+        $batchId = $batchModel->insert([
             'batch_code' => $batchCode,
-            'file_name' => $file->getClientName(),
+            'file_name' => mb_substr((string) $file->getClientName(), 0, 255),
             'event_id' => $eventId,
             'pmb_period' => $pmbPeriod,
             'total_rows' => count($rows),
-            'uploaded_by' => (int) session('crmUser.id'),
+            'uploaded_by' => $uploadedBy > 0 ? $uploadedBy : null,
             'uploaded_at' => date('Y-m-d H:i:s'),
         ], true);
+
+        if (! $batchId) {
+            $batchErr = implode(' ', $batchModel->errors()) ?: 'Gagal membuat batch upload CRM.';
+            log_message('error', 'CRM uploadLeads batch insert failed: ' . $batchErr);
+
+            return redirect()->to(site_url('crm/upload'))->withInput()->with('error', $batchErr);
+        }
 
         $leadModel = new CrmLeadModel();
         $activeAgentIds = array_flip(array_map(
             static fn (array $row): int => (int) ($row['id'] ?? 0),
             (new CrmUserModel())->where('status', 'Active')->findAll()
         ));
+        $allowedLabels = ['Closing', 'Minat/Tertarik', 'Ragu-ragu', 'Menolak', 'Tidak Merespon'];
 
         $normalizeNameSchoolKey = static function (string $name, string $school): string {
             $normName = mb_strtolower(preg_replace('/\s+/', ' ', trim($name)) ?? '');
@@ -587,6 +603,7 @@ class CrmController extends BaseController
         $carryOverByNameSchool = [];
 
         $eventHistoryRows = (new CrmLeadModel())
+            ->select('id, student_name, school_origin, whatsapp, email, participant_status, student_class, prospect_status, stage, label, rejection_reason, responded_at, agent_id, notes, deleted_at')
             ->withDeleted()
             ->where('event_id', $eventId)
             ->orderBy('id', 'DESC')
@@ -618,6 +635,7 @@ class CrmController extends BaseController
 
         // Secondary carry-over source: previously followed-up leads in the same PMB period matched by WA.
         $periodFollowedRows = (new CrmLeadModel())
+            ->select('id, whatsapp, stage, label, rejection_reason, responded_at, agent_id, notes')
             ->where('pmb_period', $pmbPeriod)
             ->where('whatsapp !=', '')
             ->groupStart()
@@ -653,7 +671,9 @@ class CrmController extends BaseController
             }
             $schoolOrigin = trim((string) ($row['school_origin'] ?? ''));
             $whatsapp = trim((string) ($row['whatsapp'] ?? ''));
-            $prospectStatus = $row['prospect_status'] ?? null;
+            // crm_leads.prospect_status is NOT NULL DEFAULT 'nurture' in strict MySQL mode.
+            $rawProspect = trim((string) ($row['prospect_status'] ?? ''));
+            $prospectStatus = in_array($rawProspect, ['priority', 'nurture'], true) ? $rawProspect : 'nurture';
 
             $waKey = $normalizeWaKey($whatsapp);
             $nsKey = $normalizeNameSchoolKey($studentName, $schoolOrigin);
@@ -670,7 +690,7 @@ class CrmController extends BaseController
 
             // Case A: student already exists in this event -> keep follow-up result untouched, backfill blank profile info only.
             $existingLead = ($waKey !== '' ? ($activeByWa[$waKey] ?? null) : null)
-                ?? ($schoolOrigin !== '' ? ($activeByNameSchool[$nsKey] ?? null) : ($activeByNameSchool[$nsKey] ?? null));
+                ?? ($activeByNameSchool[$nsKey] ?? null);
 
             if ($existingLead !== null) {
                 $backfill = [];
@@ -689,8 +709,8 @@ class CrmController extends BaseController
                 if (trim((string) ($existingLead['student_class'] ?? '')) === '' && ($row['student_class'] ?? '') !== '') {
                     $backfill['student_class'] = mb_substr((string) $row['student_class'], 0, 30);
                 }
-                if (empty($existingLead['prospect_status']) && $prospectStatus !== null) {
-                    $backfill['prospect_status'] = $prospectStatus;
+                if (($existingLead['prospect_status'] ?? '') !== 'priority' && $prospectStatus === 'priority') {
+                    $backfill['prospect_status'] = 'priority';
                 }
                 if ($backfill !== []) {
                     $leadModel->update((int) $existingLead['id'], $backfill);
@@ -714,7 +734,8 @@ class CrmController extends BaseController
                 $stageValue = in_array($carryOver['stage'] ?? '', ['Tahap 1', 'Tahap 2', 'Tahap 3'], true)
                     ? (string) $carryOver['stage']
                     : 'Tahap 1';
-                $labelValue = trim((string) ($carryOver['label'] ?? '')) !== '' ? (string) $carryOver['label'] : null;
+                $rawLabel = trim((string) ($carryOver['label'] ?? ''));
+                $labelValue = in_array($rawLabel, $allowedLabels, true) ? $rawLabel : null;
                 $rejectionReasonValue = trim((string) ($carryOver['rejection_reason'] ?? '')) !== ''
                     ? (string) $carryOver['rejection_reason']
                     : null;
@@ -755,7 +776,7 @@ class CrmController extends BaseController
         }
 
         if ($payload === [] && $preservedExistingCount > 0) {
-            (new CrmUploadBatchModel())->delete($batchId);
+            $batchModel->delete($batchId);
 
             return redirect()
                 ->to(site_url('crm?pmb_period=' . urlencode($pmbPeriod) . '&event_id=' . $eventId))
@@ -763,15 +784,59 @@ class CrmController extends BaseController
         }
 
         if ($payload === []) {
-            (new CrmUploadBatchModel())->delete($batchId);
+            $batchModel->delete($batchId);
 
             return redirect()->to(site_url('crm/upload'))->withInput()->with('error', 'Tidak ada baris valid yang bisa disimpan. Pastikan kolom Nama Siswa terisi.');
         }
 
-        foreach (array_chunk($payload, 500) as $chunk) {
-            $leadModel->insertBatch($chunk);
+        $insertedTotal = 0;
+        $skippedInvalidCount = 0;
+        $firstValidationError = '';
+
+        try {
+            foreach (array_chunk($payload, 500) as $chunk) {
+                $inserted = $leadModel->insertBatch($chunk);
+                if ($inserted > 0) {
+                    $insertedTotal += $inserted;
+                    continue;
+                }
+
+                foreach ($chunk as $singleRow) {
+                    if ($leadModel->insert($singleRow, false)) {
+                        $insertedTotal++;
+                    } else {
+                        $skippedInvalidCount++;
+                        if ($firstValidationError === '') {
+                            $firstValidationError = implode(' ', $leadModel->errors());
+                        }
+                    }
+                }
+            }
+        } catch (\Throwable $error) {
+            log_message('error', 'CRM uploadLeads insert failed: ' . $error->getMessage());
+            if ($insertedTotal === 0) {
+                $batchModel->delete($batchId);
+
+                return redirect()->to(site_url('crm/upload'))->withInput()->with('error', 'Gagal menyimpan data Excel ke database CRM: ' . $error->getMessage());
+            }
         }
-        (new CrmUploadBatchModel())->update($batchId, ['total_rows' => count($payload)]);
+
+        if ($insertedTotal === 0) {
+            if ($preservedExistingCount > 0) {
+                $batchModel->delete($batchId);
+
+                return redirect()
+                    ->to(site_url('crm?pmb_period=' . urlencode($pmbPeriod) . '&event_id=' . $eventId))
+                    ->with('success', $preservedExistingCount . ' data lama dipertahankan hasil follow-up sebelumnya.');
+            }
+
+            $batchModel->delete($batchId);
+            $detail = $firstValidationError !== '' ? ' (' . $firstValidationError . ')' : '';
+
+            return redirect()->to(site_url('crm/upload'))->withInput()->with('error', 'Tidak ada data yang berhasil disimpan ke database CRM' . $detail . '. Periksa format kolom Nama Siswa & data file.');
+        }
+
+        $batchModel->update($batchId, ['total_rows' => $insertedTotal]);
 
         $priorityInfo = $priorityCount > 0 ? ' (' . $priorityCount . ' Prospek Prioritas Chat)' : '';
         $extraParts = [];
@@ -781,11 +846,14 @@ class CrmController extends BaseController
         if ($carriedOverCount > 0) {
             $extraParts[] = $carriedOverCount . ' data melanjutkan status follow-up sebelumnya';
         }
+        if ($skippedInvalidCount > 0) {
+            $extraParts[] = $skippedInvalidCount . ' baris dilewati karena data tidak valid';
+        }
         $extraInfo = $extraParts !== [] ? ' ' . implode('; ', $extraParts) . '.' : '';
 
         return redirect()
             ->to(site_url('crm?pmb_period=' . urlencode($pmbPeriod) . '&event_id=' . $eventId))
-            ->with('success', count($payload) . ' data calon pendaftar baru berhasil diupload' . $priorityInfo . ' ke klaster PMB ' . $pmbPeriod . ' (Event ' . $event['code'] . ').' . $extraInfo);
+            ->with('success', $insertedTotal . ' data calon pendaftar baru berhasil diupload' . $priorityInfo . ' ke klaster PMB ' . $pmbPeriod . ' (Event ' . $event['code'] . ').' . $extraInfo);
     }
 
     public function assignLeads()
@@ -2193,20 +2261,40 @@ class CrmController extends BaseController
 
     private function readCsvRows(string $path): array
     {
-        $handle = fopen($path, 'rb');
-        if (! $handle) {
+        $content = @file_get_contents($path);
+        if (! is_string($content) || trim($content) === '') {
             return [];
         }
 
+        if (str_starts_with($content, "\xFF\xFE")) {
+            $content = mb_convert_encoding(substr($content, 2), 'UTF-8', 'UTF-16LE');
+        } elseif (str_starts_with($content, "\xFE\xFF")) {
+            $content = mb_convert_encoding(substr($content, 2), 'UTF-8', 'UTF-16BE');
+        } elseif (str_starts_with($content, "\xEF\xBB\xBF")) {
+            $content = substr($content, 3);
+        }
+
+        $firstNonEmptyLine = '';
+        foreach (preg_split("/\r\n|\n|\r/", $content) ?: [] as $candidateLine) {
+            if (trim($candidateLine) !== '') {
+                $firstNonEmptyLine = $candidateLine;
+                break;
+            }
+        }
+        if ($firstNonEmptyLine === '') {
+            return [];
+        }
+
+        $delimiter = $this->detectCsvDelimiter([$firstNonEmptyLine]);
+        $handle = fopen('php://temp', 'rb+');
+        if (! $handle) {
+            return [];
+        }
+        fwrite($handle, $content);
+        rewind($handle);
+
         $rawRows = [];
-        $delimiter = null;
-        while (($line = fgetcsv($handle)) !== false) {
-            if ($delimiter === null) {
-                $delimiter = $this->detectCsvDelimiter($line);
-            }
-            if ($delimiter !== ',' && count($line) === 1) {
-                $line = str_getcsv((string) $line[0], $delimiter);
-            }
+        while (($line = fgetcsv($handle, 0, $delimiter)) !== false) {
             $rawRows[] = $line;
         }
         fclose($handle);
@@ -2273,10 +2361,14 @@ class CrmController extends BaseController
 
     private function readXlsxRows(string $path): array
     {
-        $sharedStrings = $this->xlsxSharedStringsFromXml($this->xlsxEntryContents($path, 'xl/sharedStrings.xml'));
-        $sheetCandidates = [];
-        for ($s = 1; $s <= 10; $s++) {
-            $sheetCandidates[] = 'xl/worksheets/sheet' . $s . '.xml';
+        $discovered = $this->xlsxDiscoverEntries($path);
+        $sharedStringsEntry = $discovered['sharedStrings'] ?? 'xl/sharedStrings.xml';
+        $sharedStrings = $this->xlsxSharedStringsFromXml($this->xlsxEntryContents($path, $sharedStringsEntry));
+        $sheetCandidates = $discovered['sheets'] ?? [];
+        if ($sheetCandidates === []) {
+            for ($s = 1; $s <= 10; $s++) {
+                $sheetCandidates[] = 'xl/worksheets/sheet' . $s . '.xml';
+            }
         }
 
         foreach ($sheetCandidates as $sheetEntry) {
@@ -2285,7 +2377,10 @@ class CrmController extends BaseController
                 continue;
             }
 
+            $prevLibxml = libxml_use_internal_errors(true);
             $xml = simplexml_load_string($sheetXml);
+            libxml_clear_errors();
+            libxml_use_internal_errors($prevLibxml);
             if (! $xml) {
                 continue;
             }
@@ -2295,8 +2390,11 @@ class CrmController extends BaseController
             if ($namespace !== null) {
                 $xml->registerXPathNamespace('xlsx', $namespace);
                 $sheetRows = $xml->xpath('/xlsx:worksheet/xlsx:sheetData/xlsx:row') ?: [];
-            } elseif (isset($xml->sheetData)) {
+            } elseif (isset($xml->sheetData->row)) {
                 $sheetRows = iterator_to_array($xml->sheetData->row, false);
+            }
+            if ($sheetRows === []) {
+                $sheetRows = $xml->xpath('//*[local-name()="sheetData"]/*[local-name()="row"]') ?: [];
             }
 
             $rawRows = [];
@@ -2306,8 +2404,10 @@ class CrmController extends BaseController
                 if ($namespace !== null) {
                     $row->registerXPathNamespace('xlsx', $namespace);
                     $cells = $row->xpath('xlsx:c') ?: [];
-                } else {
+                } elseif (isset($row->c)) {
                     $cells = iterator_to_array($row->c, false);
+                } else {
+                    $cells = $row->xpath('./*[local-name()="c"]') ?: [];
                 }
 
                 foreach ($cells as $cell) {
@@ -2315,7 +2415,7 @@ class CrmController extends BaseController
                     $reference = (string) $cell['r'];
                     $columnIndex = $reference !== '' ? $this->xlsxColumnIndex($reference) : $fallbackIndex;
                     $values[$columnIndex] = trim($value);
-                    $fallbackIndex++;
+                    $fallbackIndex = $columnIndex + 1;
                 }
 
                 ksort($values);
@@ -2348,32 +2448,30 @@ class CrmController extends BaseController
             return [];
         }
 
-        // Pass 1: find the header row within the first 20 non-empty rows so banner/title rows above it are skipped cleanly
-        $headers = [];
-        $headerIndex = null;
-        $scanLimit = min(20, count($nonEmptyRows));
+        // Pass 1: find header candidates within the first 25 non-empty rows and accept the first candidate
+        // that actually produces mapped student rows (so a top metadata row doesn't shadow the real table).
+        $scanLimit = min(25, count($nonEmptyRows));
+        $total = count($nonEmptyRows);
         for ($i = 0; $i < $scanLimit; $i++) {
             $candidateHeaders = $this->normalizeHeaders($nonEmptyRows[$i]);
-            if ($this->isLikelyLeadHeaderRow($candidateHeaders)) {
-                $headers = $candidateHeaders;
-                $headerIndex = $i;
-                break;
+            if (! $this->isLikelyLeadHeaderRow($candidateHeaders)) {
+                continue;
             }
-        }
 
-        $rows = [];
-        if ($headerIndex !== null) {
-            for ($i = $headerIndex + 1, $total = count($nonEmptyRows); $i < $total; $i++) {
-                $mapped = $this->mapLeadRow($headers, $nonEmptyRows[$i]);
+            $rows = [];
+            for ($j = $i + 1; $j < $total; $j++) {
+                $mapped = $this->mapLeadRow($candidateHeaders, $nonEmptyRows[$j]);
                 if ($mapped !== null) {
                     $rows[] = $mapped;
                 }
             }
-
-            return $rows;
+            if ($rows !== []) {
+                return $rows;
+            }
         }
 
         // Pass 2 fallback: headerless file -> positional mapping
+        $rows = [];
         foreach ($nonEmptyRows as $values) {
             $mappedPositional = $this->mapPositionalLeadRow($values);
             if ($mappedPositional !== null) {
@@ -2384,12 +2482,126 @@ class CrmController extends BaseController
         return $rows;
     }
 
+    private function xlsxDiscoverEntries(string $path): array
+    {
+        $allNames = [];
+        if (class_exists(\ZipArchive::class)) {
+            $zip = new \ZipArchive();
+            if ($zip->open($path) === true) {
+                for ($idx = 0; $idx < $zip->numFiles; $idx++) {
+                    $name = $zip->getNameIndex($idx);
+                    if (is_string($name)) {
+                        $allNames[] = $name;
+                    }
+                }
+                $zip->close();
+            }
+        }
+
+        if ($allNames === []) {
+            $data = @file_get_contents($path);
+            if (is_string($data) && $data !== '') {
+                $eocdOffset = strrpos($data, "PK\x05\x06");
+                if ($eocdOffset !== false) {
+                    $cdSize = $this->zipUint32($data, $eocdOffset + 12);
+                    $cdOffset = $this->zipUint32($data, $eocdOffset + 16);
+                    $offset = $cdOffset;
+                    $end = $cdOffset + $cdSize;
+                    while ($offset < $end && substr($data, $offset, 4) === "PK\x01\x02") {
+                        $nameLen = $this->zipUint16($data, $offset + 28);
+                        $extraLen = $this->zipUint16($data, $offset + 30);
+                        $commentLen = $this->zipUint16($data, $offset + 32);
+                        $allNames[] = substr($data, $offset + 46, $nameLen);
+                        $offset += 46 + $nameLen + $extraLen + $commentLen;
+                    }
+                }
+            }
+        }
+
+        $sharedStrings = null;
+        $worksheetFiles = [];
+        foreach ($allNames as $name) {
+            $normalized = ltrim(str_replace('\\', '/', $name), '/');
+            $lower = strtolower($normalized);
+            if ($lower === 'xl/sharedstrings.xml') {
+                $sharedStrings = $name;
+            } elseif (preg_match('/^xl\/worksheets\/[^\/]+\.xml$/i', $normalized) === 1) {
+                $worksheetFiles[] = $name;
+            }
+        }
+
+        natcasesort($worksheetFiles);
+        $worksheetFiles = array_values($worksheetFiles);
+
+        // Prefer workbook sheet order if xl/workbook.xml + xl/_rels/workbook.xml.rels are present
+        $orderedSheets = [];
+        $workbookXml = $this->xlsxEntryContents($path, 'xl/workbook.xml');
+        $relsXml = $this->xlsxEntryContents($path, 'xl/_rels/workbook.xml.rels');
+        if (is_string($workbookXml) && is_string($relsXml)) {
+            $prevLibxml = libxml_use_internal_errors(true);
+            $wb = simplexml_load_string($workbookXml);
+            $rels = simplexml_load_string($relsXml);
+            libxml_clear_errors();
+            libxml_use_internal_errors($prevLibxml);
+
+            if ($wb && $rels) {
+                $relMap = [];
+                foreach ($rels->xpath('//*[local-name()="Relationship"]') ?: [] as $rel) {
+                    $rId = (string) $rel['Id'];
+                    $target = ltrim(str_replace('\\', '/', (string) $rel['Target']), '/');
+                    if ($target !== '' && ! str_starts_with(strtolower($target), 'xl/')) {
+                        $target = 'xl/' . $target;
+                    }
+                    if ($rId !== '' && $target !== '') {
+                        $relMap[$rId] = $target;
+                    }
+                }
+
+                foreach ($wb->xpath('//*[local-name()="sheet"]') ?: [] as $sheetNode) {
+                    $attrs = $sheetNode->attributes('http://schemas.openxmlformats.org/officeDocument/2006/relationships');
+                    $rId = isset($attrs['id']) ? (string) $attrs['id'] : '';
+                    if ($rId === '') {
+                        $strictAttrs = $sheetNode->attributes('http://purl.oclc.org/ooxml/officeDocument/relationships');
+                        $rId = isset($strictAttrs['id']) ? (string) $strictAttrs['id'] : '';
+                    }
+                    if ($rId !== '' && isset($relMap[$rId])) {
+                        $orderedSheets[] = $relMap[$rId];
+                    }
+                }
+            }
+        }
+
+        if ($orderedSheets !== []) {
+            foreach ($worksheetFiles as $wf) {
+                $already = false;
+                foreach ($orderedSheets as $os) {
+                    if (strcasecmp($wf, $os) === 0) {
+                        $already = true;
+                        break;
+                    }
+                }
+                if (! $already) {
+                    $orderedSheets[] = $wf;
+                }
+            }
+            $worksheetFiles = $orderedSheets;
+        }
+
+        return [
+            'sharedStrings' => $sharedStrings,
+            'sheets' => $worksheetFiles,
+        ];
+    }
+
     private function xlsxSpreadsheetNamespace(\SimpleXMLElement $xml): ?string
     {
-        $spreadsheetNamespace = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
+        $candidates = [
+            'http://schemas.openxmlformats.org/spreadsheetml/2006/main',
+            'http://purl.oclc.org/ooxml/spreadsheetml/main',
+        ];
         foreach ($xml->getNamespaces(true) as $namespace) {
-            if ($namespace === $spreadsheetNamespace) {
-                return $spreadsheetNamespace;
+            if (in_array($namespace, $candidates, true)) {
+                return $namespace;
             }
         }
 
@@ -2414,6 +2626,12 @@ class CrmController extends BaseController
             }
 
             $contents = $zip->getFromName($entryName);
+            if (! is_string($contents)) {
+                $matchedIdx = $zip->locateName($entryName, \ZipArchive::FL_NOCASE);
+                if ($matchedIdx !== false) {
+                    $contents = $zip->getFromIndex($matchedIdx);
+                }
+            }
             $zip->close();
 
             return is_string($contents) ? $contents : null;
@@ -2438,6 +2656,7 @@ class CrmController extends BaseController
         $centralDirectoryOffset = $this->zipUint32($data, $eocdOffset + 16);
         $offset = $centralDirectoryOffset;
         $end = $centralDirectoryOffset + $centralDirectorySize;
+        $targetNormalized = ltrim(str_replace('\\', '/', $entryName), '/');
 
         while ($offset < $end && substr($data, $offset, 4) === "PK\x01\x02") {
             $flags = $this->zipUint16($data, $offset + 8);
@@ -2447,9 +2666,9 @@ class CrmController extends BaseController
             $extraLength = $this->zipUint16($data, $offset + 30);
             $commentLength = $this->zipUint16($data, $offset + 32);
             $localHeaderOffset = $this->zipUint32($data, $offset + 42);
-            $name = substr($data, $offset + 46, $nameLength);
+            $name = ltrim(str_replace('\\', '/', substr($data, $offset + 46, $nameLength)), '/');
 
-            if ($name === $entryName) {
+            if (strcasecmp($name, $targetNormalized) === 0) {
                 if (($flags & 1) === 1 || substr($data, $localHeaderOffset, 4) !== "PK\x03\x04") {
                     return null;
                 }
@@ -2498,32 +2717,51 @@ class CrmController extends BaseController
         $namespace = $this->xlsxSpreadsheetNamespace($cell);
         $cellChildren = $this->xlsxChildren($cell, $namespace);
 
+        $rawV = '';
+        if (isset($cellChildren->v)) {
+            $rawV = (string) $cellChildren->v;
+        } else {
+            $vNodes = $cell->xpath('./*[local-name()="v"]') ?: [];
+            if ($vNodes !== []) {
+                $rawV = (string) $vNodes[0];
+            }
+        }
+
         if ($type === 's') {
-            return $sharedStrings[(int) ((string) $cellChildren->v)] ?? '';
+            return $sharedStrings[(int) $rawV] ?? '';
+        }
+
+        if ($type === 'b') {
+            return $rawV === '1' ? 'Ya' : 'Tidak';
         }
 
         if ($type === 'inlineStr') {
-            if (! isset($cellChildren->is)) {
+            $isNode = $cellChildren->is ?? (($cell->xpath('./*[local-name()="is"]') ?: [])[0] ?? null);
+            if (! $isNode) {
                 return '';
             }
 
-            $inlineString = $this->xlsxChildren($cellChildren->is, $namespace);
+            $inlineString = $this->xlsxChildren($isNode, $namespace);
             if (isset($inlineString->t)) {
                 return (string) $inlineString->t;
             }
 
             $text = '';
-            if (isset($inlineString->r)) {
-                foreach ($inlineString->r as $run) {
-                    $runChildren = $this->xlsxChildren($run, $namespace);
+            $runs = isset($inlineString->r) ? $inlineString->r : ($isNode->xpath('./*[local-name()="r"]') ?: []);
+            foreach ($runs as $run) {
+                $runChildren = $this->xlsxChildren($run, $namespace);
+                if (isset($runChildren->t)) {
                     $text .= (string) $runChildren->t;
+                } else {
+                    $tNodes = $run->xpath('./*[local-name()="t"]') ?: [];
+                    $text .= (string) ($tNodes[0] ?? '');
                 }
             }
 
             return $text;
         }
 
-        return (string) $cellChildren->v;
+        return $rawV;
     }
 
     private function xlsxColumnIndex(string $cellReference): int
@@ -2559,15 +2797,19 @@ class CrmController extends BaseController
             return [];
         }
 
+        $prevLibxml = libxml_use_internal_errors(true);
         $shared = simplexml_load_string($xml);
+        libxml_clear_errors();
+        libxml_use_internal_errors($prevLibxml);
         if (! $shared) {
             return [];
         }
 
         $namespace = $this->xlsxSpreadsheetNamespace($shared);
         $sharedItems = $this->xlsxChildren($shared, $namespace);
+        $siNodes = isset($sharedItems->si) ? $sharedItems->si : ($shared->xpath('//*[local-name()="si"]') ?: []);
         $strings = [];
-        foreach ($sharedItems->si as $item) {
+        foreach ($siNodes as $item) {
             $itemChildren = $this->xlsxChildren($item, $namespace);
             if (isset($itemChildren->t)) {
                 $strings[] = trim((string) $itemChildren->t);
@@ -2575,10 +2817,14 @@ class CrmController extends BaseController
             }
 
             $text = '';
-            if (isset($itemChildren->r)) {
-                foreach ($itemChildren->r as $run) {
-                    $runChildren = $this->xlsxChildren($run, $namespace);
+            $runs = isset($itemChildren->r) ? $itemChildren->r : ($item->xpath('./*[local-name()="r"]') ?: []);
+            foreach ($runs as $run) {
+                $runChildren = $this->xlsxChildren($run, $namespace);
+                if (isset($runChildren->t)) {
                     $text .= (string) $runChildren->t;
+                } else {
+                    $tNodes = $run->xpath('./*[local-name()="t"]') ?: [];
+                    $text .= (string) ($tNodes[0] ?? '');
                 }
             }
             $strings[] = trim($text);
@@ -2629,7 +2875,11 @@ class CrmController extends BaseController
             if ($h === '') {
                 continue;
             }
-            if (preg_match('/(?:^|_)(?:nama|name|siswa|peserta|mahasiswa|camaba|sekolah|school|wa|whatsapp|telp|telepon|telpon|tlp|hp|handphone|phone|mobile|kontak|contact)(?:_|$)/', $h) === 1) {
+            $isNonStudentName = preg_match('/(?:event|kampus|orang_tua|wali|guru|kepala)/', $h) === 1;
+            if (
+                ! $isNonStudentName
+                && preg_match('/^(?:namasiswa|namalengkap|namapeserta|asalsekolah|nohp|nowa|notelp|notelpon|notlp|nohandphone)$|(?:^|_)(?:nama|name|siswa|peserta|mahasiswa|camaba|sekolah|school|instansi|institusi|wa|whatsapp|telp|telepon|telpon|tlp|hp|handphone|phone|mobile|kontak|contact)(?:_|$)/', $h) === 1
+            ) {
                 $hasPrimaryField = true;
                 $matches++;
                 continue;
@@ -2735,7 +2985,7 @@ class CrmController extends BaseController
         }
 
         $name = $this->firstNonEmptyValue($row, [
-            'nama_siswa', 'nama_lengkap', 'nama_peserta', 'nama_calon_mahasiswa',
+            'nama_siswa', 'namasiswa', 'nama_lengkap', 'namalengkap', 'nama_peserta', 'namapeserta', 'nama_calon_mahasiswa',
             'nama_camaba', 'nama_mahasiswa', 'nama', 'student_name', 'full_name', 'name', 'siswa', 'peserta',
         ]);
         if ($name === '') {
@@ -2748,11 +2998,12 @@ class CrmController extends BaseController
         }
 
         $school = $this->firstNonEmptyValue($row, [
-            'asal_sekolah', 'sekolah_asal', 'nama_sekolah', 'sekolah', 'school_origin', 'school_name', 'school', 'instansi', 'asal_instansi', 'sma_smk',
+            'asal_sekolah', 'asalsekolah', 'sekolah_asal', 'nama_sekolah', 'namasekolah', 'sekolah',
+            'school_origin', 'school_name', 'instansi', 'asal_instansi', 'institusi', 'sma_smk',
         ]);
         if ($school === '') {
             foreach ($row as $hKey => $hVal) {
-                if ($hVal !== '' && preg_match('/(?:^|_)(?:sekolah|school|instansi|sma|smk|ma)(?:_|$)/', $hKey) === 1) {
+                if ($hVal !== '' && preg_match('/(?:^|_)(?:sekolah|school|instansi|institusi|sma|smk|ma)(?:_|$)/', $hKey) === 1) {
                     $school = $hVal;
                     break;
                 }
@@ -2760,10 +3011,10 @@ class CrmController extends BaseController
         }
 
         $wa = $this->firstNonEmptyValue($row, [
-            'no_wa', 'nomor_wa', 'no_whatsapp', 'nomor_whatsapp', 'whatsapp', 'wa',
-            'hp', 'no_hp', 'nomor_hp', 'no_handphone', 'nomor_handphone', 'handphone',
-            'no_telp', 'nomor_telp', 'no_telepon', 'nomor_telepon', 'no_telpon', 'nomor_telpon',
-            'telp', 'telepon', 'telpon', 'no_tlp', 'nomor_tlp', 'tlp',
+            'no_wa', 'nowa', 'nomor_wa', 'no_whatsapp', 'nomor_whatsapp', 'whatsapp', 'wa',
+            'hp', 'no_hp', 'nohp', 'nomor_hp', 'no_handphone', 'nohandphone', 'nomor_handphone', 'handphone',
+            'no_telp', 'notelp', 'nomor_telp', 'no_telepon', 'notelepon', 'nomor_telepon', 'no_telpon', 'notelpon', 'nomor_telpon',
+            'telp', 'telepon', 'telpon', 'no_tlp', 'notlp', 'nomor_tlp', 'tlp',
             'no_hp_wa', 'no_wa_hp', 'no_telp_wa', 'no_telp_hp', 'telp_wa', 'hp_wa',
             'no_telepon_whatsapp', 'telepon_whatsapp', 'no_telepon_wa',
             'phone', 'phone_number', 'no_phone', 'mobile', 'no_mobile', 'mobile_phone',
@@ -2857,12 +3108,7 @@ class CrmController extends BaseController
             || $berminatKuliahTahunIni !== ''
             || $rencanaKuliah !== '';
 
-        $prospectStatus = null;
-        if ($hasPrioritySignal) {
-            $prospectStatus = 'priority';
-        } elseif ($hasAnyClassificationColumn) {
-            $prospectStatus = 'nurture';
-        }
+        $prospectStatus = $hasPrioritySignal ? 'priority' : 'nurture';
 
         $notesParts = [];
         if ($studentClass !== '') {
@@ -2879,9 +3125,9 @@ class CrmController extends BaseController
         }
 
         $notes = '';
-        if ($prospectStatus === 'priority') {
+        if ($hasPrioritySignal) {
             $notes = '[⭐ PROSPEK PRIORITAS (Chat di Awal)]';
-        } elseif ($prospectStatus === 'nurture') {
+        } elseif ($hasAnyClassificationColumn) {
             $notes = '[🕒 FOLLOW UP LANJUTAN (Setelah Prospek Selesai)]';
         }
         if ($notesParts !== []) {
@@ -2932,6 +3178,7 @@ class CrmController extends BaseController
             'student_name' => $name,
             'school_origin' => $school,
             'whatsapp' => $this->normalizeWhatsappNumber($wa),
+            'prospect_status' => 'nurture',
         ];
     }
 
