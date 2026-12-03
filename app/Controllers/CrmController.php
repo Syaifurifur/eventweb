@@ -245,6 +245,30 @@ class CrmController extends BaseController
         $batches = $this->crmUploadBatches();
         $batchCount = count($this->crmUploadBatches(100));
 
+        $agentDistribution = [];
+        $autoAssignHistoryCount = 0;
+        if ($isAdmin) {
+            $scopeLeadsQuery = \Illuminate\Support\Facades\DB::table('crm_leads')
+                ->select('crm_leads.id', 'crm_leads.agent_id', 'crm_leads.stage', 'crm_leads.label', 'crm_leads.responded_at')
+                ->leftJoin('events', 'events.id', '=', 'crm_leads.event_id')
+                ->whereNull('crm_leads.deleted_at');
+            if ($currentCrmCampusId !== null) {
+                $scopeLeadsQuery->where('events.campus_id', $currentCrmCampusId);
+            }
+            $this->applyPmbPeriodCondition($scopeLeadsQuery, $selectedPmbPeriod);
+            $scopeLeads = $scopeLeadsQuery->get()->map(static fn ($row): array => (array) $row)->all();
+
+            $activeAgentsOnly = $this->crmAgentOptions($currentCrmCampusId, true);
+            $autoAssignedByAgent = $this->crmAutoAssignedCountsByAgent($currentCrmCampusId, $selectedPmbPeriod);
+            $agentDistribution = $this->crmAgentMonitoring($scopeLeads, $activeAgentsOnly, $autoAssignedByAgent);
+            usort($agentDistribution, static function (array $left, array $right): int {
+                return strcmp((string) $left['campus'], (string) $right['campus'])
+                    ?: ((int) $right['assigned'] <=> (int) $left['assigned'])
+                    ?: strcmp((string) $left['name'], (string) $right['name']);
+            });
+            $autoAssignHistoryCount = count($this->crmAutoAssignHistory($currentCrmCampusId, $selectedPmbPeriod, 15));
+        }
+
         return view('pages/crm_dashboard', [
             'title' => 'CRM Admin',
             'crmUser' => session('crmUser'),
@@ -258,6 +282,8 @@ class CrmController extends BaseController
             'leads' => $leads,
             'leadLogsByLeadId' => $leadLogsByLeadId,
             'agents' => $this->crmAgentOptions($currentCrmCampusId),
+            'agentDistribution' => $agentDistribution,
+            'autoAssignHistoryCount' => $autoAssignHistoryCount,
             'users' => $crmUsersList,
             'userCount' => count($crmUsersList),
             'batches' => $batches,
@@ -350,29 +376,49 @@ class CrmController extends BaseController
         $currentUserId = (int) session('crmUser.id');
         $currentCrmCampusId = $this->currentCrmCampusId();
 
-        $leadBuilder = (new CrmLeadModel())
-            ->select('crm_leads.*, events.campus_id, campuses.name AS campus_name')
-            ->join('events', 'events.id = crm_leads.event_id', 'left')
-            ->join('campuses', 'campuses.id = events.campus_id', 'left');
-
-        if (! $isAdmin) {
-            $leadBuilder->where('crm_leads.agent_id', $currentUserId);
-        } elseif ($currentCrmCampusId !== null) {
-            $leadBuilder->where('events.campus_id', $currentCrmCampusId);
+        $defaultPmbPeriod = \App\Models\SystemSettingModel::getSetting('crm_default_pmb_period', 'September 2025 - September 2026');
+        $availablePmbPeriods = $this->getAvailableCrmPmbPeriods();
+        if (! isset($availablePmbPeriods[$defaultPmbPeriod])) {
+            $availablePmbPeriods = [$defaultPmbPeriod => $defaultPmbPeriod] + $availablePmbPeriods;
+        }
+        $selectedPmbPeriod = trim((string) ($this->request->getGet('pmb_period') ?? ''));
+        if ($selectedPmbPeriod === '') {
+            $selectedPmbPeriod = 'all';
         }
 
-        $leads = $leadBuilder->findAll();
+        $leadQuery = \Illuminate\Support\Facades\DB::table('crm_leads')
+            ->select('crm_leads.id', 'crm_leads.agent_id', 'crm_leads.stage', 'crm_leads.label', 'crm_leads.responded_at', 'events.campus_id', 'campuses.name AS campus_name')
+            ->leftJoin('events', 'events.id', '=', 'crm_leads.event_id')
+            ->leftJoin('campuses', 'campuses.id', '=', 'events.campus_id')
+            ->whereNull('crm_leads.deleted_at');
+
+        if (! $isAdmin) {
+            $leadQuery->where('crm_leads.agent_id', $currentUserId);
+        } elseif ($currentCrmCampusId !== null) {
+            $leadQuery->where('events.campus_id', $currentCrmCampusId);
+        }
+        $this->applyPmbPeriodCondition($leadQuery, $selectedPmbPeriod);
+
+        $leads = $leadQuery->get()->map(static fn ($row): array => (array) $row)->all();
         $agents = $this->crmAgentOptions($currentCrmCampusId);
         if (! $isAdmin) {
             $agents = array_values(array_filter($agents, static fn (array $agent): bool => (int) ($agent['id'] ?? 0) === $currentUserId));
         }
+
+        $autoAssignedByAgent = $this->crmAutoAssignedCountsByAgent($currentCrmCampusId, $selectedPmbPeriod);
+        $autoAssignHistory = $isAdmin
+            ? $this->crmAutoAssignHistory($currentCrmCampusId, $selectedPmbPeriod, 15)
+            : [];
 
         return view('pages/crm_agent_monitoring', [
             'title' => 'Monitoring Agent',
             'crmUser' => session('crmUser'),
             'isAdmin' => $isAdmin,
             'campusScope' => $currentCrmCampusId,
-            'agentMonitoring' => $this->crmAgentMonitoring($leads, $agents),
+            'availablePmbPeriods' => $availablePmbPeriods,
+            'selectedPmbPeriod' => $selectedPmbPeriod,
+            'agentMonitoring' => $this->crmAgentMonitoring($leads, $agents, $autoAssignedByAgent),
+            'autoAssignHistory' => $autoAssignHistory,
         ]);
     }
 
@@ -898,52 +944,198 @@ class CrmController extends BaseController
     {
         $this->requireCrmAdmin();
 
-        $agents = $this->crmAgentOptions($this->currentCrmCampusId(), true);
+        $rawReturnUrl = trim((string) $this->request->getPost('return_url'));
+        $crmBaseUrl = site_url('crm');
+        $redirectUrl = ($rawReturnUrl !== '' && str_starts_with($rawReturnUrl, $crmBaseUrl))
+            ? $rawReturnUrl
+            : $crmBaseUrl;
+
+        $campusScope = $this->currentCrmCampusId();
+        $postedCampusId = (int) $this->request->getPost('campus_id');
+        $effectiveCampusId = $campusScope ?? ($postedCampusId > 0 ? $postedCampusId : null);
+        $pmbPeriod = trim((string) $this->request->getPost('pmb_period'));
+        $eventId = (int) $this->request->getPost('event_id');
+
+        $agents = $this->crmAgentOptions($effectiveCampusId, true);
         if ($agents === []) {
-            return redirect()->to(site_url('crm'))->with('error', 'Belum ada user Agent aktif.');
+            return redirect()->to($redirectUrl)->with('error', 'Belum ada user Agent aktif pada cakupan kampus ini.');
         }
 
-        $leadBuilder = (new CrmLeadModel())
-            ->select('crm_leads.*, events.campus_id AS event_campus_id')
-            ->join('events', 'events.id = crm_leads.event_id', 'left')
-            ->where('crm_leads.agent_id', null)
+        $unassignedQuery = \Illuminate\Support\Facades\DB::table('crm_leads')
+            ->select('crm_leads.id', 'crm_leads.stage', 'crm_leads.label', 'crm_leads.rejection_reason', 'crm_leads.agent_id', 'events.campus_id AS event_campus_id')
+            ->leftJoin('events', 'events.id', '=', 'crm_leads.event_id')
+            ->whereNull('crm_leads.deleted_at')
+            ->whereNull('crm_leads.agent_id')
             ->orderBy('crm_leads.id', 'ASC');
-        if ($this->currentCrmCampusId() !== null) {
-            $leadBuilder->where('events.campus_id', $this->currentCrmCampusId());
+
+        if ($effectiveCampusId !== null) {
+            $unassignedQuery->where('events.campus_id', $effectiveCampusId);
         }
-        $leads = $leadBuilder->findAll();
+        if ($eventId > 0) {
+            $unassignedQuery->where('crm_leads.event_id', $eventId);
+        }
+        $this->applyPmbPeriodCondition($unassignedQuery, $pmbPeriod);
+
+        $leads = $unassignedQuery->get()->map(static fn ($row): array => (array) $row)->all();
         if ($leads === []) {
-            return redirect()->to(site_url('crm'))->with('error', 'Tidak ada data unassigned.');
+            return redirect()->to($redirectUrl)->with('error', 'Tidak ada data unassigned untuk dibagikan pada filter saat ini.');
         }
 
-        $model = new CrmLeadModel();
+        // Balance against each active agent's existing workload in the same PMB scope so every agent ends up equal.
+        $agentById = [];
         $agentsByCampus = [];
+        $agentLoads = [];
+        $batchAssigned = [];
         foreach ($agents as $agent) {
+            $agentId = (int) ($agent['id'] ?? 0);
+            if ($agentId <= 0) {
+                continue;
+            }
+            $agentById[$agentId] = $agent;
             $agentsByCampus[(int) ($agent['campus_id'] ?? 0)][] = $agent;
+            $agentLoads[$agentId] = 0;
+            $batchAssigned[$agentId] = 0;
         }
 
+        if ($agentById !== []) {
+            $loadQuery = \Illuminate\Support\Facades\DB::table('crm_leads')
+                ->selectRaw('crm_leads.agent_id, COUNT(*) AS current_load')
+                ->whereNull('crm_leads.deleted_at')
+                ->whereIn('crm_leads.agent_id', array_keys($agentById))
+                ->groupBy('crm_leads.agent_id');
+            $this->applyPmbPeriodCondition($loadQuery, $pmbPeriod);
+
+            foreach ($loadQuery->get() as $loadRow) {
+                $aId = (int) ($loadRow->agent_id ?? 0);
+                if (isset($agentLoads[$aId])) {
+                    $agentLoads[$aId] = (int) ($loadRow->current_load ?? 0);
+                }
+            }
+        }
+
+        $leadIdsByAgent = [];
+        $logRows = [];
+        $assignedAt = date('Y-m-d H:i:s');
+        $actorUserId = (int) session('crmUser.id') ?: null;
         $assigned = 0;
-        $campusIndexes = [];
+        $skippedNoAgent = 0;
+
         foreach ($leads as $lead) {
             $campusKey = (int) ($lead['event_campus_id'] ?? 0);
             $campusAgents = $agentsByCampus[$campusKey] ?? [];
             if ($campusAgents === []) {
+                $skippedNoAgent++;
                 continue;
             }
 
-            $index = $campusIndexes[$campusKey] ?? 0;
-            $agent = $campusAgents[$index % count($campusAgents)];
-            $model->update($lead['id'], ['agent_id' => $agent['id']]);
-            $this->logCrmLeadChange($lead, ['agent_id' => $agent['id']], 'auto_assign', 'Auto assign ke ' . $agent['full_name']);
-            $campusIndexes[$campusKey] = $index + 1;
+            $chosenAgent = null;
+            foreach ($campusAgents as $candidate) {
+                $candidateId = (int) ($candidate['id'] ?? 0);
+                if ($chosenAgent === null) {
+                    $chosenAgent = $candidate;
+                    continue;
+                }
+                $chosenId = (int) ($chosenAgent['id'] ?? 0);
+                $cmpLoad = $agentLoads[$candidateId] <=> $agentLoads[$chosenId];
+                if ($cmpLoad < 0) {
+                    $chosenAgent = $candidate;
+                } elseif ($cmpLoad === 0) {
+                    $cmpBatch = $batchAssigned[$candidateId] <=> $batchAssigned[$chosenId];
+                    if ($cmpBatch < 0 || ($cmpBatch === 0 && $candidateId < $chosenId)) {
+                        $chosenAgent = $candidate;
+                    }
+                }
+            }
+
+            if ($chosenAgent === null) {
+                $skippedNoAgent++;
+                continue;
+            }
+
+            $chosenId = (int) $chosenAgent['id'];
+            $leadId = (int) $lead['id'];
+            $agentLoads[$chosenId]++;
+            $batchAssigned[$chosenId]++;
+            $leadIdsByAgent[$chosenId][] = $leadId;
             $assigned++;
+
+            $logRows[] = [
+                'lead_id' => $leadId,
+                'user_id' => $actorUserId,
+                'action' => 'auto_assign',
+                'old_stage' => $lead['stage'] ?? null,
+                'new_stage' => $lead['stage'] ?? null,
+                'old_label' => $lead['label'] ?? null,
+                'new_label' => $lead['label'] ?? null,
+                'old_agent_id' => null,
+                'new_agent_id' => $chosenId,
+                'old_rejection_reason' => $lead['rejection_reason'] ?? null,
+                'new_rejection_reason' => $lead['rejection_reason'] ?? null,
+                'summary' => 'Auto assign rata ke ' . $chosenAgent['full_name'],
+                'follow_up_image' => null,
+                'created_at' => $assignedAt,
+            ];
         }
 
         if ($assigned === 0) {
-            return redirect()->to(site_url('crm'))->with('error', 'Tidak ada agent aktif yang sesuai dengan kampus data CRM.');
+            return redirect()->to($redirectUrl)->with('error', 'Tidak ada agent aktif yang sesuai dengan kampus data CRM.');
         }
 
-        return redirect()->to(site_url('crm'))->with('success', $assigned . ' data unassigned berhasil dibagi otomatis sesuai kampus.');
+        foreach ($leadIdsByAgent as $targetAgentId => $targetLeadIds) {
+            foreach (array_chunk($targetLeadIds, 500) as $idChunk) {
+                \Illuminate\Support\Facades\DB::table('crm_leads')
+                    ->whereIn('id', $idChunk)
+                    ->update([
+                        'agent_id' => $targetAgentId,
+                        'updated_at' => $assignedAt,
+                    ]);
+            }
+        }
+
+        if (\Illuminate\Support\Facades\Schema::hasTable('crm_lead_logs')) {
+            foreach (array_chunk($logRows, 500) as $logChunk) {
+                \Illuminate\Support\Facades\DB::table('crm_lead_logs')->insert($logChunk);
+            }
+        }
+
+        $distributionItems = [];
+        foreach ($batchAssigned as $aId => $sharedNow) {
+            if ($sharedNow <= 0) {
+                continue;
+            }
+            $agentInfo = $agentById[$aId] ?? [];
+            $distributionItems[] = [
+                'agent_id' => $aId,
+                'agent_name' => (string) ($agentInfo['full_name'] ?? 'Agent'),
+                'campus_name' => (string) ($agentInfo['campus_name'] ?? 'Tanpa Kampus'),
+                'shared_now' => $sharedNow,
+                'total_after' => (int) ($agentLoads[$aId] ?? $sharedNow),
+            ];
+        }
+        usort($distributionItems, static function (array $left, array $right): int {
+            return strcmp((string) $left['campus_name'], (string) $right['campus_name'])
+                ?: ((int) $right['shared_now'] <=> (int) $left['shared_now'])
+                ?: strcmp((string) $left['agent_name'], (string) $right['agent_name']);
+        });
+
+        $summaryPayload = [
+            'total_assigned' => $assigned,
+            'agent_count' => count($distributionItems),
+            'skipped_no_agent' => $skippedNoAgent,
+            'pmb_period' => $pmbPeriod !== '' ? $pmbPeriod : 'all',
+            'assigned_at' => $assignedAt,
+            'items' => $distributionItems,
+        ];
+
+        $message = $assigned . ' data unassigned berhasil dibagi rata ke ' . count($distributionItems) . ' agent aktif.';
+        if ($skippedNoAgent > 0) {
+            $message .= ' (' . $skippedNoAgent . ' data belum ada agent di kampusnya.)';
+        }
+
+        return redirect()
+            ->to($redirectUrl)
+            ->with('success', $message)
+            ->with('auto_assign_summary', $summaryPayload);
     }
 
     public function updateLead(int $id)
@@ -2063,7 +2255,138 @@ class CrmController extends BaseController
         return $value === '' ? '-' : $value;
     }
 
-    private function crmAgentMonitoring(array $leads, array $agents): array
+    private function applyPmbPeriodCondition(\Illuminate\Database\Query\Builder $query, string $pmbPeriod): void
+    {
+        $pmbPeriod = trim($pmbPeriod);
+        if ($pmbPeriod === '' || $pmbPeriod === 'all') {
+            return;
+        }
+
+        if ($pmbPeriod === 'September 2025 - September 2026') {
+            $query->where(function ($sub) use ($pmbPeriod): void {
+                $sub->where('crm_leads.pmb_period', $pmbPeriod)
+                    ->orWhere('crm_leads.pmb_period', '')
+                    ->orWhereNull('crm_leads.pmb_period');
+            });
+
+            return;
+        }
+
+        $query->where('crm_leads.pmb_period', $pmbPeriod);
+    }
+
+    private function crmAutoAssignedCountsByAgent(?int $campusId, ?string $pmbPeriod = null): array
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('crm_lead_logs')) {
+            return [];
+        }
+
+        $query = \Illuminate\Support\Facades\DB::table('crm_leads')
+            ->join('crm_lead_logs', function ($join): void {
+                $join->on('crm_lead_logs.lead_id', '=', 'crm_leads.id')
+                    ->where('crm_lead_logs.action', '=', 'auto_assign')
+                    ->on('crm_lead_logs.new_agent_id', '=', 'crm_leads.agent_id');
+            })
+            ->leftJoin('events', 'events.id', '=', 'crm_leads.event_id')
+            ->whereNull('crm_leads.deleted_at')
+            ->whereNotNull('crm_leads.agent_id')
+            ->selectRaw('crm_leads.agent_id, COUNT(DISTINCT crm_leads.id) AS auto_count')
+            ->groupBy('crm_leads.agent_id');
+
+        if ($campusId !== null) {
+            $query->where('events.campus_id', $campusId);
+        }
+        $this->applyPmbPeriodCondition($query, (string) $pmbPeriod);
+
+        $counts = [];
+        foreach ($query->get() as $row) {
+            $aId = (int) ($row->agent_id ?? 0);
+            if ($aId > 0) {
+                $counts[$aId] = (int) ($row->auto_count ?? 0);
+            }
+        }
+
+        return $counts;
+    }
+
+    private function crmAutoAssignHistory(?int $campusId, ?string $pmbPeriod = null, int $limit = 15): array
+    {
+        if (! \Illuminate\Support\Facades\Schema::hasTable('crm_lead_logs')) {
+            return [];
+        }
+
+        $query = \Illuminate\Support\Facades\DB::table('crm_lead_logs')
+            ->join('crm_leads', 'crm_leads.id', '=', 'crm_lead_logs.lead_id')
+            ->leftJoin('events', 'events.id', '=', 'crm_leads.event_id')
+            ->leftJoin('crm_users as actor', 'actor.id', '=', 'crm_lead_logs.user_id')
+            ->leftJoin('crm_users as agent', 'agent.id', '=', 'crm_lead_logs.new_agent_id')
+            ->leftJoin('campuses', 'campuses.id', '=', 'agent.campus_id')
+            ->whereNull('crm_leads.deleted_at')
+            ->where('crm_lead_logs.action', 'auto_assign')
+            ->whereNotNull('crm_lead_logs.new_agent_id')
+            ->selectRaw("DATE_FORMAT(crm_lead_logs.created_at, '%Y-%m-%d %H:%i') AS minute_bucket, MAX(crm_lead_logs.created_at) AS latest_at, COALESCE(crm_lead_logs.user_id, 0) AS actor_id, COALESCE(actor.full_name, 'Admin CRM') AS actor_name, crm_lead_logs.new_agent_id AS agent_id, COALESCE(agent.full_name, 'Agent CRM') AS agent_name, COALESCE(campuses.name, '') AS campus_name, COUNT(crm_lead_logs.id) AS shared_count")
+            ->groupBy(
+                \Illuminate\Support\Facades\DB::raw("DATE_FORMAT(crm_lead_logs.created_at, '%Y-%m-%d %H:%i')"),
+                'crm_lead_logs.user_id',
+                'actor.full_name',
+                'crm_lead_logs.new_agent_id',
+                'agent.full_name',
+                'campuses.name'
+            )
+            ->orderByDesc('latest_at')
+            ->limit(250);
+
+        if ($campusId !== null) {
+            $query->where('events.campus_id', $campusId);
+        }
+        $this->applyPmbPeriodCondition($query, (string) $pmbPeriod);
+
+        $sessions = [];
+        foreach ($query->get() as $row) {
+            $bucket = (string) ($row->minute_bucket ?? '');
+            $actorId = (int) ($row->actor_id ?? 0);
+            $sessionKey = $bucket . '|' . $actorId;
+
+            if (! isset($sessions[$sessionKey])) {
+                $sessions[$sessionKey] = [
+                    'timestamp' => (string) ($row->latest_at ?? $bucket),
+                    'actor_name' => (string) ($row->actor_name ?: 'Admin CRM'),
+                    'total_shared' => 0,
+                    'agents' => [],
+                ];
+            }
+
+            $agentId = (int) ($row->agent_id ?? 0);
+            $count = (int) ($row->shared_count ?? 0);
+            $sessions[$sessionKey]['total_shared'] += $count;
+
+            if (! isset($sessions[$sessionKey]['agents'][$agentId])) {
+                $sessions[$sessionKey]['agents'][$agentId] = [
+                    'agent_id' => $agentId,
+                    'agent_name' => (string) ($row->agent_name ?: 'Agent CRM'),
+                    'campus_name' => (string) ($row->campus_name ?? ''),
+                    'count' => 0,
+                ];
+            }
+            $sessions[$sessionKey]['agents'][$agentId]['count'] += $count;
+        }
+
+        $result = [];
+        foreach (array_slice(array_values($sessions), 0, max(1, $limit)) as $sessionItem) {
+            $agents = array_values($sessionItem['agents']);
+            usort($agents, static function (array $left, array $right): int {
+                return strcmp((string) $left['campus_name'], (string) $right['campus_name'])
+                    ?: ((int) $right['count'] <=> (int) $left['count'])
+                    ?: strcmp((string) $left['agent_name'], (string) $right['agent_name']);
+            });
+            $sessionItem['agents'] = $agents;
+            $result[] = $sessionItem;
+        }
+
+        return $result;
+    }
+
+    private function crmAgentMonitoring(array $leads, array $agents, array $autoAssignedByAgent = []): array
     {
         $rows = [];
         foreach ($agents as $agent) {
@@ -2075,8 +2398,11 @@ class CrmController extends BaseController
             $rows[$agentId] = [
                 'id' => $agentId,
                 'name' => (string) ($agent['full_name'] ?? 'Agent'),
+                'role' => (string) ($agent['role'] ?? 'Agent'),
                 'campus' => (string) ($agent['campus_name'] ?? ''),
                 'assigned' => 0,
+                'auto_assigned' => 0,
+                'manual_assigned' => 0,
                 'followed_up' => 0,
                 'stage2' => 0,
                 'stage3' => 0,
@@ -2125,7 +2451,11 @@ class CrmController extends BaseController
             }
         }
 
-        foreach ($rows as &$row) {
+        foreach ($rows as $agentId => &$row) {
+            $autoCount = min((int) $row['assigned'], (int) ($autoAssignedByAgent[$agentId] ?? 0));
+            $row['auto_assigned'] = $autoCount;
+            $row['manual_assigned'] = max(0, (int) $row['assigned'] - $autoCount);
+
             $assigned = max(1, (int) $row['assigned']);
             $followUpRate = $row['followed_up'] / $assigned;
             $progressRate = ($row['stage2'] + $row['stage3']) / $assigned;

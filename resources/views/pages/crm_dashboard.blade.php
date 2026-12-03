@@ -15,6 +15,9 @@ $defaultPmbPeriod = $defaultPmbPeriod ?? 'September 2025 - September 2026';
 $selectedPmbPeriod = $selectedPmbPeriod ?? 'September 2025 - September 2026';
 $pmbPeriodCounts = $pmbPeriodCounts ?? [];
 $isSuperAdmin = $isSuperAdmin ?? false;
+$agentDistribution = $agentDistribution ?? [];
+$autoAssignHistoryCount = (int) ($autoAssignHistoryCount ?? 0);
+$autoAssignSummary = session('auto_assign_summary');
 $selectedCount = 0;
 $leadPagination = $leadPagination ?? [
     'current' => 1,
@@ -681,6 +684,42 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             <div class="alert error"><?= esc(session('error')) ?></div>
         <?php endif; ?>
 
+        <?php if ($isAdmin && is_array($autoAssignSummary) && ! empty($autoAssignSummary['items'])): ?>
+            <section style="background:linear-gradient(135deg, #ecfdf5 0%, #f0fdfa 100%); border:1px solid #6ee7b7; border-radius:14px; padding:16px 18px; margin-bottom:16px; box-shadow:0 4px 14px rgba(5,150,105,0.08);" aria-label="Ringkasan Hasil Auto Assign">
+                <div style="display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; margin-bottom:12px;">
+                    <div>
+                        <strong style="display:block; font-size:15px; color:#065f46;">
+                            ✅ Hasil Pembagian Auto Assign Rata: <?= esc((string) ($autoAssignSummary['total_assigned'] ?? 0)) ?> Data ke <?= esc((string) ($autoAssignSummary['agent_count'] ?? 0)) ?> Agent
+                        </strong>
+                        <span style="font-size:12px; color:#047857;">
+                            Waktu: <?= esc(date('d M Y, H.i', strtotime((string) ($autoAssignSummary['assigned_at'] ?? 'now')))) ?>
+                            <?php if (! empty($autoAssignSummary['skipped_no_agent'])): ?>
+                                • <?= esc((string) $autoAssignSummary['skipped_no_agent']) ?> data belum ada agent aktif di kampusnya
+                            <?php endif; ?>
+                        </span>
+                    </div>
+                    <a href="<?= site_url('crm/monitoring?pmb_period=' . urlencode($selectedPmbPeriod) . '#riwayat-auto-assign') ?>" class="ghost-button compact-button" style="border-color:#10b981; color:#065f46; background:#ffffff; font-weight:700;">
+                        📊 Buka Monitoring &amp; Riwayat &rarr;
+                    </a>
+                </div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px;">
+                    <?php foreach ($autoAssignSummary['items'] as $distItem): ?>
+                        <div style="background:#ffffff; border:1px solid #a7f3d0; border-radius:10px; padding:10px 12px; display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                            <div style="min-width:0;">
+                                <strong style="display:block; font-size:13px; color:#0f172a; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;"><?= esc($distItem['agent_name'] ?? 'Agent') ?></strong>
+                                <small style="display:block; font-size:11px; color:#64748b;"><?= esc($distItem['campus_name'] ?? '-') ?></small>
+                                <span style="display:inline-block; margin-top:4px; padding:2px 8px; border-radius:999px; background:#dcfce7; color:#166534; font-size:11px; font-weight:800;">
+                                    +<?= esc((string) ($distItem['shared_now'] ?? 0)) ?> dibagikan
+                                </span>
+                                <small style="display:inline-block; margin-left:4px; font-size:11px; color:#475569;">(Total: <?= esc((string) ($distItem['total_after'] ?? 0)) ?>)</small>
+                            </div>
+                            <a href="<?= esc($quickFilterUrl(['agent_id' => (string) ($distItem['agent_id'] ?? ''), 'unassigned' => ''])) ?>" class="ghost-button compact-button" style="font-size:11px; padding:5px 9px; white-space:nowrap;">Lihat</a>
+                        </div>
+                    <?php endforeach; ?>
+                </div>
+            </section>
+        <?php endif; ?>
+
         <!-- AI CRM Copilot & Smart Prioritizer Banner -->
         <section class="crm-ai-copilot-banner" aria-label="AI CRM Copilot">
             <div class="crm-ai-copilot-top">
@@ -887,6 +926,66 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                     </a>
                 </div>
             </div>
+
+            <?php if ($agentDistribution !== []): ?>
+                <?php
+                    $totalAutoSharedScope = array_sum(array_map(static fn (array $r): int => (int) ($r['auto_assigned'] ?? 0), $agentDistribution));
+                    $totalAssignedScope = array_sum(array_map(static fn (array $r): int => (int) ($r['assigned'] ?? 0), $agentDistribution));
+                ?>
+                <details style="background:var(--surface, #ffffff); border:1px solid var(--line, #e2e8f0); border-radius:12px; padding:12px 16px; margin-bottom:16px; box-shadow:0 2px 6px rgba(15,23,42,0.04);" <?= ! empty($autoAssignSummary) ? 'open' : '' ?>>
+                    <summary style="cursor:pointer; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:10px; font-size:13.5px; font-weight:800; color:var(--ink, #0f172a); list-style:none;">
+                        <span>
+                            ⚖️ Distribusi Data Agent &amp; Auto Assign (<?= esc((string) count($agentDistribution)) ?> Agent Aktif •
+                            <span style="color:#059669;"><?= esc(number_format($totalAutoSharedScope, 0, ',', '.')) ?> dari Auto Assign</span> •
+                            <?= esc(number_format($totalAssignedScope, 0, ',', '.')) ?> Total Ter-share)
+                        </span>
+                        <span style="font-size:12px; font-weight:600; color:#2563eb;">
+                            Klik untuk buka/tutup rincian • Riwayat Auto Assign: <?= esc((string) $autoAssignHistoryCount) ?> sesi
+                        </span>
+                    </summary>
+                    <div style="margin-top:12px; overflow-x:auto;">
+                        <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+                            <thead>
+                                <tr style="background:#f8fafc; border-bottom:1px solid #e2e8f0; text-align:left; color:#475569;">
+                                    <th style="padding:8px 10px;">Nama Agent</th>
+                                    <th style="padding:8px 10px;">Kampus</th>
+                                    <th style="padding:8px 10px;">Hasil Auto Assign</th>
+                                    <th style="padding:8px 10px;">Assign Manual</th>
+                                    <th style="padding:8px 10px;">Total Ter-share</th>
+                                    <th style="padding:8px 10px;">Sudah Follow Up</th>
+                                    <th style="padding:8px 10px;">Aksi</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <?php foreach ($agentDistribution as $distRow): ?>
+                                    <tr style="border-bottom:1px solid #f1f5f9;">
+                                        <td style="padding:8px 10px;"><strong><?= esc($distRow['name']) ?></strong></td>
+                                        <td style="padding:8px 10px; color:#64748b;"><?= esc($distRow['campus'] !== '' ? $distRow['campus'] : '-') ?></td>
+                                        <td style="padding:8px 10px;">
+                                            <span style="display:inline-block; padding:2px 8px; border-radius:999px; background:#ecfdf5; color:#047857; font-weight:800; border:1px solid #a7f3d0;">
+                                                <?= esc((string) ($distRow['auto_assigned'] ?? 0)) ?>
+                                            </span>
+                                        </td>
+                                        <td style="padding:8px 10px; color:#475569;"><?= esc((string) ($distRow['manual_assigned'] ?? 0)) ?></td>
+                                        <td style="padding:8px 10px;"><strong><?= esc((string) ($distRow['assigned'] ?? 0)) ?></strong></td>
+                                        <td style="padding:8px 10px;"><?= esc((string) ($distRow['followed_up'] ?? 0)) ?> (<?= esc((string) ($distRow['follow_up_rate'] ?? 0)) ?>%)</td>
+                                        <td style="padding:8px 10px;">
+                                            <a href="<?= esc($quickFilterUrl(['agent_id' => (string) ($distRow['id'] ?? ''), 'unassigned' => ''])) ?>" class="ghost-button compact-button" style="font-size:11.5px; padding:4px 9px;">
+                                                Lihat Data &rarr;
+                                            </a>
+                                        </td>
+                                    </tr>
+                                <?php endforeach; ?>
+                            </tbody>
+                        </table>
+                        <div style="margin-top:10px; display:flex; justify-content:flex-end;">
+                            <a href="<?= site_url('crm/monitoring?pmb_period=' . urlencode($selectedPmbPeriod) . '#riwayat-auto-assign') ?>" class="text-link" style="font-size:12px; font-weight:700;">
+                                Lihat Performa Lengkap &amp; Riwayat Auto Assign per Sesi &rarr;
+                            </a>
+                        </div>
+                    </div>
+                </details>
+            <?php endif; ?>
         <?php endif; ?>
 
         <div class="crm-main-grid">
@@ -910,9 +1009,13 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                                     </select>
                                 </form>
                                 <button class="ghost-button compact-button" type="submit" form="crm-assign-form">Assign</button>
-                                <form action="<?= site_url('crm/leads/auto-assign') ?>" method="post" class="inline-form">
+                                <form action="<?= site_url('crm/leads/auto-assign') ?>" method="post" class="inline-form" onsubmit="return confirm('Bagikan seluruh data unassigned secara rata ke setiap agent aktif sesuai kampus?');">
                                     <?= csrf_field() ?>
-                                    <button class="crm-warning-button compact-button" type="submit">Auto Assign</button>
+                                    <input type="hidden" name="pmb_period" value="<?= esc($selectedPmbPeriod, 'attr') ?>">
+                                    <input type="hidden" name="event_id" value="<?= esc($filters['event_id'] ?? '', 'attr') ?>">
+                                    <input type="hidden" name="campus_id" value="<?= esc($filters['campus_id'] ?? '', 'attr') ?>">
+                                    <input type="hidden" name="return_url" value="<?= esc($currentListUrl, 'attr') ?>">
+                                    <button class="crm-warning-button compact-button" type="submit" title="Bagikan data yang belum di-assign secara rata ke seluruh agent aktif sesuai kampus">⚖️ Auto Assign Rata</button>
                                 </form>
                             </div>
                         <?php endif; ?>

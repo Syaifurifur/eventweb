@@ -30,7 +30,7 @@ $isAdmin = $isAdmin ?? ((string) ($currentUser['role'] ?? '') === 'Admin');
             <a href="<?= site_url('crm/users') ?>" class="<?= $crmActivePage === 'users' ? 'is-active' : '' ?>">👥 Manajemen User</a>
         <?php endif; ?>
         <a href="<?= site_url('laporan-crm') ?>">Laporan CRM</a>
-        <a href="<?= site_url('crm/monitoring') ?>">Monitoring Agent</a>
+        <a href="<?= site_url('crm/monitoring') ?>" class="<?= $crmActivePage === 'monitoring' ? 'is-active' : '' ?>">Monitoring Agent</a>
         <a href="<?= site_url('dashboard') ?>">Dashboard</a>
         <form action="<?= site_url('crm/logout') ?>" method="post" class="inline-form">
             <?= csrf_field() ?>
