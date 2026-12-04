@@ -12,6 +12,7 @@ class ImportPmbHistoricalStats extends Command
     protected $signature = 'schools:import-pmb-history
         {--institution=all : Institution code to import (UBSI, UNM, CYBER, or all)}
         {--period=PMB 2026 : Historical period label stored in pmb_historical_school_stats}
+        {--from-seed : Seed PMB 2026 stats from packaged database/seeders/data/pmb_2026_historical_stats.json.gz without requiring local Excel files}
         {--ubsi= : Optional custom path to UBSI XLS/CSV file}
         {--unm= : Optional custom path to UNM XLSX/CSV file}
         {--cu= : Optional custom path to Cyber University XLSX/CSV file}';
@@ -45,6 +46,22 @@ class ImportPmbHistoricalStats extends Command
     public function handle(): int
     {
         PmbHistoricalSchoolStatModel::ensureTableOnce();
+
+        if ((bool) $this->option('from-seed')) {
+            $this->info('Mengisi pmb_historical_school_stats (PMB 2026) dari arsip seed terpaket...');
+            $inserted = PmbHistoricalSchoolStatModel::seedPmb2026IfEmptyOnce(true);
+            if ($inserted <= 0) {
+                $this->error('Gagal mengisi data dari seed terpaket (file seed tidak ditemukan atau kosong).');
+                return self::FAILURE;
+            }
+            $rows = DB::select("SELECT institution_code, COUNT(*) AS school_rows, COALESCE(SUM(student_count), 0) AS total_students, SUM(CASE WHEN npsn IS NOT NULL THEN student_count ELSE 0 END) AS matched_students, SUM(CASE WHEN campus_id IS NULL THEN 1 ELSE 0 END) AS null_campus FROM pmb_historical_school_stats WHERE period_label = 'PMB 2026' GROUP BY institution_code ORDER BY institution_code");
+            $tbl = [];
+            foreach ($rows as $r) {
+                $tbl[] = [$r->institution_code, $r->school_rows, $r->total_students, $r->matched_students, $r->null_campus];
+            }
+            $this->table(['Institusi', 'Baris Sekolah', 'Total Mhs SLTA', 'Mhs Match NPSN', 'Campus NULL'], $tbl);
+            return self::SUCCESS;
+        }
 
         $targetInst = strtoupper(trim((string) $this->option('institution')));
         if ($targetInst === 'CU') {

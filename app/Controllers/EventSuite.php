@@ -6190,6 +6190,7 @@ class EventSuite extends BaseController
         CampusModel::ensureLocationColumnsOnce();
         CampusModel::seedDefaultCampusLocationsOnce();
         \App\Models\PmbHistoricalSchoolStatModel::ensureTableOnce();
+        \App\Models\PmbHistoricalSchoolStatModel::seedPmb2026IfEmptyOnce();
 
         $campuses = (new CampusModel())->orderBy('name', 'ASC')->findAll();
         $visibleCampuses = $this->visibleOneCampusCampuses($campuses);
@@ -6664,6 +6665,7 @@ class EventSuite extends BaseController
         CampusModel::ensureLocationColumnsOnce();
         CampusModel::seedDefaultCampusLocationsOnce();
         \App\Models\PmbHistoricalSchoolStatModel::ensureTableOnce();
+        \App\Models\PmbHistoricalSchoolStatModel::seedPmb2026IfEmptyOnce();
 
         $campusScope = $this->currentOneCampusScope();
         $requestedCampusId = (int) ($this->request->getGet('campus_id') ?? 0);
