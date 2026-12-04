@@ -617,6 +617,47 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
     </div>
     <?php endif; ?>
 
+    <?php
+        $revisedSchools = $revisedSchools ?? array_values(array_filter(
+            $schoolReports,
+            static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Sudah Direvisi'
+        ));
+        $revisedCalloutCount = count($revisedSchools);
+    ?>
+    <?php if ($revisedCalloutCount > 0): ?>
+    <?php
+        $revisedPreviewNames = array_map(
+            static fn (array $r): string => (string) ($r['school_name'] ?? '-'),
+            array_slice($revisedSchools, 0, 2)
+        );
+        $revisedRemainingCount = max(0, $revisedCalloutCount - count($revisedPreviewNames));
+    ?>
+    <div id="bjs-revised-callout" class="ocss-revised-strip">
+        <div class="ocss-revision-strip-left">
+            <span class="ocss-revised-icon" aria-hidden="true">&#128260;</span>
+            <div style="min-width: 0;">
+                <strong class="ocss-revised-title">
+                    <?= esc((string) $revisedCalloutCount) ?> Sekolah Sudah Direvisi &amp; Siap Verifikasi Ulang
+                </strong>
+                <span class="ocss-revision-banner-sub">
+                    <?= esc(implode(', ', $revisedPreviewNames)) ?><?= $revisedRemainingCount > 0 ? ', +' . esc((string) $revisedRemainingCount) . ' lainnya' : '' ?>
+                </span>
+            </div>
+        </div>
+        <div class="ocss-revision-strip-actions">
+            <?php if ($selectedMouFilter === 'revised'): ?>
+                <a href="<?= $baseSortUrl . $sortKeepSortTop ?>" class="ghost-button compact-button" style="font-weight: 700;">
+                    Tampilkan Semua
+                </a>
+            <?php else: ?>
+                <a href="<?= $baseSortUrl . '&mou_filter=revised' . $sortKeepSortTop ?>" class="primary-button compact-button" style="background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; font-weight: 700;">
+                    &#128260; Filter Siap Verifikasi (<?= esc((string) $revisedCalloutCount) ?>)
+                </a>
+            <?php endif; ?>
+        </div>
+    </div>
+    <?php endif; ?>
+
     <!-- Notifikasi Halaman: Sekolah yang Sudah Mengupload Dokumen MoU (Belum Diverifikasi BJS) -->
     <?php if ($mouPendingNotificationCount > 0): ?>
     <div id="mou-upload-notification-banner" style="background: linear-gradient(135deg, #ecfdf5 0%, #f0f9ff 100%); border: 1px solid #6ee7b7; border-left: 5px solid #0d9488; border-radius: 10px; padding: 14px 18px; margin-bottom: 16px; box-shadow: 0 4px 12px rgba(13, 148, 136, 0.08);">
@@ -1036,6 +1077,14 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                title="Filter hanya sekolah yang sudah upload dokumen MoU">
                 &#128196; Sudah Upload MoU (<?= esc((string) ($mouUploadedCount ?? 0)) ?>)
             </a>
+            <?php if ($revisedCalloutCount > 0 || $selectedMouFilter === 'revised'): ?>
+                <a href="<?= $baseSortUrl . ($selectedMouFilter === 'revised' ? $sortKeepSort : '&mou_filter=revised' . $sortKeepSort) ?>"
+                   class="<?= ($selectedMouFilter === 'revised') ? 'primary-button compact-button' : 'ghost-button compact-button' ?>"
+                   style="<?= ($selectedMouFilter === 'revised') ? 'background: #1d4ed8; border-color: #1d4ed8; color: #fff; font-weight: 700;' : 'border-color: #1d4ed8; color: #1d4ed8; font-weight: 700;' ?>"
+                   title="Filter hanya sekolah yang sudah mengirim revisi dan siap verifikasi ulang">
+                    &#128260; Siap Verifikasi Ulang (<?= esc((string) $revisedCalloutCount) ?>)
+                </a>
+            <?php endif; ?>
             <?php $isPrioritizeMou = $selectedSort === 'mou_uploaded' || ($selectedMouFilter === 'uploaded' && empty($selectedSort)); ?>
             <a href="<?= $baseSortUrl . $sortKeepFilter ?>&sort=mou_uploaded" class="<?= $isPrioritizeMou ? 'primary-button compact-button' : 'ghost-button compact-button' ?>" style="<?= $isPrioritizeMou ? 'background: #0d9488; border-color: #0d9488; color: #fff; font-weight: 700;' : '' ?>" title="Urutkan sekolah berdasarkan unggahan MoU terbaru">
                 &#8645; Prioritas MoU Terupload
@@ -1207,7 +1256,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                                     <span class="ocss-chip">Belum upload</span>
                                 <?php else: ?>
                                     <?php
-                                    $mouTimeRaw = (string) ($row['mou_uploaded_at'] ?: $row['updated_at'] ?: $row['created_at'] ?: '');
+                                    $mouTimeRaw = (string) (($row['mou_uploaded_at'] ?? null) ?: ($row['updated_at'] ?? null) ?: ($row['created_at'] ?? ''));
                                     $mouTimeTs = $mouTimeRaw !== '' ? strtotime($mouTimeRaw) : false;
                                     $mouTimeLabel = $mouTimeTs !== false ? date('d M Y H:i', $mouTimeTs) : '';
                                     ?>
@@ -3327,6 +3376,39 @@ html.dark .ocss-row-just-updated {
     flex-wrap: wrap;
     align-items: center;
     gap: 6px;
+}
+.ocss-revised-strip {
+    margin-bottom: 16px;
+    padding: 12px 16px;
+    border-radius: 10px;
+    border: 1px solid rgba(37, 99, 235, 0.35);
+    border-left: 5px solid #2563eb;
+    background: rgba(37, 99, 235, 0.06);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+.ocss-revised-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    background: #2563eb;
+    color: #ffffff;
+    font-size: 1rem;
+    flex-shrink: 0;
+}
+.ocss-revised-title {
+    display: block;
+    font-size: 0.94rem;
+    color: #1e40af;
+}
+html.dark .ocss-revised-title {
+    color: #93c5fd;
 }
 .ocss-rev-overlay {
     position: fixed;

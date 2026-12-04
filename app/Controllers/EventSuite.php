@@ -5376,10 +5376,19 @@ class EventSuite extends BaseController
             return $tB <=> $tA;
         });
         $inRevisionCount = count($revisionSchools);
-        $revisedWaitingCount = count(array_filter(
+        $revisedSchools = array_values(array_filter(
             $filteredSchoolReports,
             static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Sudah Direvisi'
         ));
+        usort($revisedSchools, static function (array $a, array $b): int {
+            $tA = strtotime((string) ($a['updated_at'] ?: $a['mou_uploaded_at'] ?: $a['created_at'] ?: '1970-01-01')) ?: 0;
+            $tB = strtotime((string) ($b['updated_at'] ?: $b['mou_uploaded_at'] ?: $b['created_at'] ?: '1970-01-01')) ?: 0;
+            if ($tB !== $tA) {
+                return $tB <=> $tA;
+            }
+            return ((int) ($b['id'] ?? 0)) <=> ((int) ($a['id'] ?? 0));
+        });
+        $revisedWaitingCount = count($revisedSchools);
         $mouVerifiedActiveCount = count(array_filter(
             $filteredSchoolReports,
             static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Aktif'
@@ -5403,6 +5412,8 @@ class EventSuite extends BaseController
                 $filteredSchoolReports,
                 static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Perlu Revisi'
             ));
+        } elseif ($selectedMouFilter === 'revised') {
+            $filteredSchoolReports = $revisedSchools;
         } elseif ($selectedMouFilter === 'verified') {
             $filteredSchoolReports = array_values(array_filter(
                 $filteredSchoolReports,
@@ -5490,6 +5501,7 @@ class EventSuite extends BaseController
             'mouPendingNotificationSchools' => $mouPendingNotificationSchools,
             'mouPendingNotificationCount' => $mouPendingNotificationCount,
             'revisionSchools' => $revisionSchools,
+            'revisedSchools' => $revisedSchools,
             'schoolExecutiveSummary' => $schoolExecutiveSummary,
             'canVerifyBjs' => $this->canVerifyOneCampusBjs(),
             'availablePmbPeriods' => $availablePmbPeriods,
@@ -6781,7 +6793,7 @@ class EventSuite extends BaseController
             }
         }
 
-        if ($hasNewMouUpload) {
+        if ($wasRevisionSubmitted || $hasNewMouUpload) {
             $currentUserId = (int) session('user.id');
             $submitter = (new UserModel())->withDeleted()->find($currentUserId);
             $submitterName = (string) ($submitter['name'] ?? session('user.name') ?? 'Admin');
@@ -6795,8 +6807,10 @@ class EventSuite extends BaseController
                 }
             }
 
-            $this->sendOneCampusSchoolNotificationEmail($updatePayload, $campusName, $submitterName, $submitterEmail);
-            $this->notifyOneCampusSchoolRegistered($updatePayload, $submitterName, $currentUserId);
+            $this->sendOneCampusSchoolNotificationEmail($updatePayload, $campusName, $submitterName, $submitterEmail, $wasRevisionSubmitted);
+            if (! $wasRevisionSubmitted && $hasNewMouUpload) {
+                $this->notifyOneCampusSchoolRegistered($updatePayload, $submitterName, $currentUserId);
+            }
         }
 
         $returnUrl = $this->sanitizeOneCampusReturnUrl((string) ($this->request->getPost('return_url') ?? ''));
@@ -14622,7 +14636,7 @@ class EventSuite extends BaseController
         }
     }
 
-    private function sendOneCampusSchoolNotificationEmail(array $schoolData, string $campusName, string $submitterName, string $submitterEmail): bool
+    private function sendOneCampusSchoolNotificationEmail(array $schoolData, string $campusName, string $submitterName, string $submitterEmail, bool $isRevision = false): bool
     {
         $recipients = ['syaifur.syl@bsi.ac.id', 'markom851@bsi.ac.id'];
         $recipientsLabel = implode(', ', $recipients);
@@ -14640,14 +14654,32 @@ class EventSuite extends BaseController
         $contactEmail = (string) ($schoolData['contact_email'] ?? '-');
         $pmbCount = (int) ($schoolData['pmb_count'] ?? 0);
         $bjsStatus = (string) ($schoolData['bjs_status'] ?? '-');
+        $bjsNotes = trim((string) ($schoolData['bjs_notes'] ?? ''));
         $mouFile = trim((string) ($schoolData['mou_file'] ?? ''));
         $mouDriveLink = trim((string) ($schoolData['mou_drive_link'] ?? ''));
         $mouStatusText = $mouFile !== '' ? 'File PDF MoU Terunggah' : ($mouDriveLink !== '' ? 'Link Google Drive MoU Tersedia' : 'Dokumen MoU');
         $notes = (string) ($schoolData['notes'] ?? '-');
-        $detailUrl = site_url('one-campus/schools?pmb_period=' . urlencode($pmbPeriod) . '&mou_filter=uploaded');
+        $detailUrl = site_url('one-campus/schools?pmb_period=' . urlencode($pmbPeriod) . '&mou_filter=' . ($isRevision ? 'revised' : 'uploaded'));
         $now = date('d F Y, H:i') . ' WIB';
 
-        $subject = '[One Campus Sixty School] Upload Dokumen MoU Baru: ' . $schoolName . ' (' . $city . ')';
+        $subject = $isRevision
+            ? '[One Campus Sixty School] Revisi MoU Selesai (Siap Verifikasi Ulang): ' . $schoolName . ' (' . $city . ')'
+            : '[One Campus Sixty School] Upload Dokumen MoU Baru: ' . $schoolName . ' (' . $city . ')';
+        $hdrGradient = $isRevision
+            ? 'linear-gradient(135deg, #1d4ed8 0%, #0284c7 100%)'
+            : 'linear-gradient(135deg, #0d9488 0%, #0284c7 100%)';
+        $hdrTitle = $isRevision
+            ? 'Notifikasi Revisi MoU Selesai — Sixty School'
+            : 'Notifikasi Upload Dokumen MoU — Sixty School';
+        $hdrSubtitle = $isRevision
+            ? 'Pengunggah telah menyelesaikan revisi data / dokumen MoU dan siap diverifikasi ulang.'
+            : 'Dokumen MoU sekolah mitra baru saja diunggah ke sistem EventHub.';
+        $introActionText = $isRevision
+            ? 'Terdapat <strong>revisi dokumen / data sekolah yang telah selesai diperbaiki</strong> pada program <strong>One Campus Sixty School</strong> (status: <strong>Sudah Direvisi</strong>) oleh'
+            : 'Terdapat <strong>upload dokumen MoU</strong> pada program <strong>One Campus Sixty School</strong> oleh';
+        $ctaLabel = $isRevision
+            ? 'Lihat Daftar Siap Verifikasi Ulang di EventHub &rarr;'
+            : 'Lihat Daftar Dokumen MoU di EventHub &rarr;';
 
         $htmlMessage = '
 <!DOCTYPE html>
@@ -14658,7 +14690,7 @@ class EventSuite extends BaseController
     <style>
         body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background-color: #f1f5f9; color: #1e293b; margin: 0; padding: 24px; }
         .email-card { max-width: 620px; margin: 0 auto; background: #ffffff; border-radius: 14px; overflow: hidden; box-shadow: 0 4px 20px rgba(0,0,0,0.06); border: 1px solid #e2e8f0; }
-        .email-hdr { background: linear-gradient(135deg, #0d9488 0%, #0284c7 100%); color: #ffffff; padding: 26px 28px; }
+        .email-hdr { background: ' . $hdrGradient . '; color: #ffffff; padding: 26px 28px; }
         .email-hdr h1 { margin: 0; font-size: 20px; font-weight: 700; }
         .email-hdr p { margin: 6px 0 0; font-size: 13px; opacity: 0.9; }
         .email-body { padding: 24px 28px; }
@@ -14677,13 +14709,13 @@ class EventSuite extends BaseController
 <body>
     <div class="email-card">
         <div class="email-hdr">
-            <h1>Notifikasi Upload Dokumen MoU — Sixty School</h1>
-            <p>Dokumen MoU sekolah mitra baru saja diunggah ke sistem EventHub.</p>
+            <h1>' . $hdrTitle . '</h1>
+            <p>' . $hdrSubtitle . '</p>
         </div>
         <div class="email-body">
             <p style="margin-top:0; font-size: 13.5px; line-height: 1.55;">
                 Halo Tim Marketing Komunikasi (Markom) &amp; Admin,<br>
-                Terdapat <strong>upload dokumen MoU</strong> pada program <strong>One Campus Sixty School</strong> oleh <strong>' . htmlspecialchars($submitterName, ENT_QUOTES, 'UTF-8') . '</strong> (' . htmlspecialchars($submitterEmail, ENT_QUOTES, 'UTF-8') . ').
+                ' . $introActionText . ' <strong>' . htmlspecialchars($submitterName, ENT_QUOTES, 'UTF-8') . '</strong> (' . htmlspecialchars($submitterEmail, ENT_QUOTES, 'UTF-8') . ').
             </p>
 
             <div class="sec-title">Informasi Sekolah &amp; Dokumen MoU</div>
@@ -14702,15 +14734,16 @@ class EventSuite extends BaseController
             <table class="table-data">
                 <tr><th>Kampus Pengusul</th><td>' . htmlspecialchars($campusName, ENT_QUOTES, 'UTF-8') . '</td></tr>
                 <tr><th>Periode PMB</th><td><span class="badge badge-cyan">' . htmlspecialchars($pmbPeriod, ENT_QUOTES, 'UTF-8') . '</span></td></tr>
-                <tr><th>Status BJS</th><td><span class="badge badge-green">' . htmlspecialchars($bjsStatus, ENT_QUOTES, 'UTF-8') . '</span></td></tr>
+                <tr><th>Status BJS</th><td><span class="badge badge-green">' . htmlspecialchars($bjsStatus, ENT_QUOTES, 'UTF-8') . '</span></td></tr>' .
+                ($bjsNotes !== '' ? '<tr><th>Catatan Revisi Sebelumnya</th><td>' . nl2br(htmlspecialchars($bjsNotes, ENT_QUOTES, 'UTF-8')) . '</td></tr>' : '') . '
                 <tr><th>Target / Perolehan Mhs</th><td>' . $pmbCount . ' Mahasiswa</td></tr>
                 <tr><th>PIC / Kontak Guru</th><td>' . htmlspecialchars($contactName, ENT_QUOTES, 'UTF-8') . ' (' . htmlspecialchars($contactPhone . ' / ' . $contactEmail, ENT_QUOTES, 'UTF-8') . ')</td></tr>
                 <tr><th>Catatan</th><td>' . nl2br(htmlspecialchars($notes, ENT_QUOTES, 'UTF-8')) . '</td></tr>
-                <tr><th>Waktu Upload MoU</th><td>' . $now . '</td></tr>
+                <tr><th>' . ($isRevision ? 'Waktu Kirim Revisi' : 'Waktu Upload MoU') . '</th><td>' . $now . '</td></tr>
             </table>
 
             <div style="text-align: center;">
-                <a href="' . $detailUrl . '" class="btn-link">Lihat Daftar Dokumen MoU di EventHub &rarr;</a>
+                <a href="' . $detailUrl . '" class="btn-link">' . $ctaLabel . '</a>
             </div>
         </div>
         <div class="email-ftr">
@@ -14721,8 +14754,8 @@ class EventSuite extends BaseController
 </body>
 </html>';
 
-        $plainTextMessage = implode("\n", [
-            'NOTIFIKASI UPLOAD DOKUMEN MOU - ONE CAMPUS SIXTY SCHOOL',
+        $plainTextMessage = implode("\n", array_filter([
+            $isRevision ? 'NOTIFIKASI REVISI MOU SELESAI (SIAP VERIFIKASI ULANG) - ONE CAMPUS SIXTY SCHOOL' : 'NOTIFIKASI UPLOAD DOKUMEN MOU - ONE CAMPUS SIXTY SCHOOL',
             '=======================================================',
             'Nama Sekolah   : ' . $schoolName,
             'NPSN           : ' . $npsn,
@@ -14732,12 +14765,13 @@ class EventSuite extends BaseController
             'Kampus         : ' . $campusName,
             'Periode PMB    : ' . $pmbPeriod,
             'Status BJS     : ' . $bjsStatus,
+            $bjsNotes !== '' ? ('Catatan Revisi : ' . $bjsNotes) : null,
             'Perolehan Mhs  : ' . $pmbCount . ' Mahasiswa',
             'PIC Guru       : ' . $contactName . ' (' . $contactPhone . ' / ' . $contactEmail . ')',
             'Pengupload     : ' . $submitterName . ' (' . $submitterEmail . ')',
-            'Waktu Upload   : ' . $now,
+            'Waktu          : ' . $now,
             'Tautan         : ' . $detailUrl,
-        ]);
+        ], static fn (?string $line): bool => $line !== null));
 
         $config = [
             'protocol' => env('email.protocol', 'mail'),
