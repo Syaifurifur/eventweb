@@ -22,8 +22,59 @@ class NationalSchoolModel extends Model
         'address',
         'track',
         'supervising_ministry',
+        'latitude',
+        'longitude',
+        'geo_precision',
     ];
     protected $useTimestamps = true;
+
+    private static bool $geoSchemaChecked = false;
+
+    /**
+     * Add latitude/longitude/geo_precision columns and index to national_schools once.
+     */
+    public static function ensureGeoColumnsOnce(): void
+    {
+        if (self::$geoSchemaChecked) {
+            return;
+        }
+
+        self::$geoSchemaChecked = true;
+
+        try {
+            if (SystemSettingModel::getSetting('national_schools_geo_v1', '') === '1') {
+                return;
+            }
+
+            if (! \Illuminate\Support\Facades\Schema::hasTable('national_schools')) {
+                return;
+            }
+
+            if (! \Illuminate\Support\Facades\Schema::hasColumn('national_schools', 'latitude')) {
+                \Illuminate\Support\Facades\DB::statement('ALTER TABLE `national_schools` ADD COLUMN `latitude` DECIMAL(10,7) NULL AFTER `address`');
+            }
+            if (! \Illuminate\Support\Facades\Schema::hasColumn('national_schools', 'longitude')) {
+                \Illuminate\Support\Facades\DB::statement('ALTER TABLE `national_schools` ADD COLUMN `longitude` DECIMAL(10,7) NULL AFTER `latitude`');
+            }
+            if (! \Illuminate\Support\Facades\Schema::hasColumn('national_schools', 'geo_precision')) {
+                \Illuminate\Support\Facades\DB::statement('ALTER TABLE `national_schools` ADD COLUMN `geo_precision` VARCHAR(20) NULL AFTER `longitude`');
+            }
+
+            try {
+                \Illuminate\Support\Facades\DB::statement('ALTER TABLE `national_schools` ADD INDEX `idx_national_schools_geo` (`latitude`, `longitude`)');
+            } catch (\Throwable $idxErr) {
+                // Index already exists or DDL restricted; safe to ignore.
+            }
+
+            SystemSettingModel::setSetting(
+                'national_schools_geo_v1',
+                '1',
+                'Add latitude, longitude, and geo_precision columns to national_schools'
+            );
+        } catch (\Throwable $e) {
+            // Leave silently if database permissions disallow DDL.
+        }
+    }
 
     /**
      * Search schools by NPSN prefix or Name keywords

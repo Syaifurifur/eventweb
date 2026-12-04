@@ -24,6 +24,7 @@ $navGroups = [
             ['key' => 'one-campus-two-event', 'label' => 'One Campus Two Event', 'url' => site_url('one-campus/two-event'), 'icon' => 'solar:calendar-add-outline'],
             ['key' => 'one-campus-two-hangout', 'label' => 'One Campus Two Hangout', 'url' => site_url('one-campus/two-hangout'), 'icon' => 'solar:users-group-rounded-outline'],
             ['key' => 'one-campus-school', 'label' => 'One Campus Sixty School', 'url' => site_url('one-campus/schools'), 'icon' => 'solar:square-academic-cap-outline'],
+            ['key' => 'one-campus-school-map', 'label' => 'Peta Mitra Sekolah', 'url' => site_url('one-campus/schools/map'), 'icon' => 'solar:map-point-wave-outline'],
             ['key' => 'one-campus-ojt', 'label' => 'One Campus Five OJT', 'url' => site_url('one-campus/ojt'), 'icon' => 'solar:briefcase-outline'],
             ['key' => 'one-campus-banner', 'label' => 'One Campus Five Spanduk', 'url' => site_url('one-campus/banners'), 'icon' => 'solar:flag-outline'],
             ['key' => 'one-campus-presentation', 'label' => 'Presentasi KPI Markom', 'url' => site_url('one-campus/presentation'), 'icon' => 'solar:presentation-graph-outline'],

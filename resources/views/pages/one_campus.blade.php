@@ -466,6 +466,11 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                 Klasterisasi Sekolah Mitra PMB, Pendataan Beasiswa Jalur Undangan (BJS), dan Arsip Media MOU ke Google Drive Admin.
             </p>
         </div>
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+            <a href="<?= site_url('one-campus/schools/map') . $schoolExportQuery ?>" class="primary-button compact-button" style="background: #0284c7; border-color: #0284c7; color: #ffffff; font-weight: 700; display: inline-flex; align-items: center; gap: 6px;">
+                &#128506; Peta Mitra Sekolah
+            </a>
+        </div>
     </div>
 
     <?php
@@ -2730,6 +2735,24 @@ document.addEventListener('DOMContentLoaded', () => {
     const schoolForm = document.querySelector('.one-campus-school-form');
     if (schoolForm) {
         setupSchoolNpsnLookup(schoolForm, '<?= site_url('one-campus/schools/lookup-npsn') ?>');
+        try {
+            const urlParams = new URLSearchParams(window.location.search);
+            const prefillNpsn = (urlParams.get('prefill_npsn') || '').trim();
+            if (prefillNpsn !== '') {
+                const drawer = document.getElementById('drawer-add-school');
+                if (drawer) {
+                    drawer.open = true;
+                    drawer.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
+                const npsnInput = schoolForm.querySelector('.school-npsn-input');
+                if (npsnInput) {
+                    npsnInput.value = prefillNpsn;
+                    npsnInput.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+            }
+        } catch (e) {
+            // ignore prefill errors
+        }
     }
 });
 

@@ -6184,6 +6184,2099 @@ class EventSuite extends BaseController
         return $this->oneCampus('school');
     }
 
+    public function oneCampusSchoolsMap(): string
+    {
+        OneCampusSchoolReportModel::ensureGeoColumnsOnce();
+        CampusModel::ensureLocationColumnsOnce();
+        CampusModel::seedDefaultCampusLocationsOnce();
+        \App\Models\PmbHistoricalSchoolStatModel::ensureTableOnce();
+
+        $campuses = (new CampusModel())->orderBy('name', 'ASC')->findAll();
+        $visibleCampuses = $this->visibleOneCampusCampuses($campuses);
+        $selectedCampusId = $this->selectedOneCampusId($campuses);
+        $campusScope = $this->currentOneCampusScope();
+        if ($campusScope !== null) {
+            $selectedCampusId = $campusScope > 0 ? $campusScope : null;
+        }
+
+        $schoolReports = (new OneCampusSchoolReportModel())->withCampus()->orderBy('created_at', 'DESC')->findAll();
+        $defaultPmbPeriod = \App\Models\SystemSettingModel::getSetting('one_campus_default_pmb_period', 'Agustus 2026 - September 2027');
+        $availablePmbPeriods = $this->getAvailablePmbPeriods();
+        if (! isset($availablePmbPeriods[$defaultPmbPeriod])) {
+            $availablePmbPeriods = [$defaultPmbPeriod => $defaultPmbPeriod] + $availablePmbPeriods;
+        }
+
+        $selectedPmbPeriod = trim((string) ($this->request->getGet('pmb_period') ?? ''));
+        if ($selectedPmbPeriod === '') {
+            $selectedPmbPeriod = $defaultPmbPeriod;
+        }
+
+        $campusSchoolReports = $this->filterOneCampusReportsByCampus($schoolReports, $selectedCampusId);
+        $pmbPeriodCounts = [];
+        foreach ($availablePmbPeriods as $pKey => $pLabel) {
+            $pmbPeriodCounts[$pKey] = count(array_filter($campusSchoolReports, fn (array $s): bool => ($s['pmb_period'] ?? $defaultPmbPeriod) === $pKey));
+        }
+        $pmbPeriodCounts['all'] = count($campusSchoolReports);
+
+        if ($selectedPmbPeriod !== 'all') {
+            $filteredSchoolReports = array_values(array_filter(
+                $campusSchoolReports,
+                fn (array $s): bool => ($s['pmb_period'] ?? $defaultPmbPeriod) === $selectedPmbPeriod
+            ));
+        } else {
+            $filteredSchoolReports = $campusSchoolReports;
+        }
+
+        // Batch-load matching national_schools by NPSN for district/address enrichment
+        $npsns = [];
+        foreach ($filteredSchoolReports as $sch) {
+            $n = trim((string) ($sch['npsn'] ?? ''));
+            if ($n !== '') {
+                $npsns[$n] = true;
+            }
+        }
+        $nationalByNpsn = [];
+        if ($npsns !== []) {
+            $natRows = (new \App\Models\NationalSchoolModel())
+                ->whereIn('npsn', array_keys($npsns))
+                ->findAll();
+            foreach ($natRows as $nat) {
+                $nationalByNpsn[trim((string) ($nat['npsn'] ?? ''))] = $nat;
+            }
+        }
+
+        // Build campus profiles, institution mapping & coordinates map across ALL campuses (so campus-scoped views also detect cross-campus conflicts)
+        $campusCoordById = [];
+        $campusProfileById = [];
+        $campusInstitutionById = [];
+        $campusNameById = [];
+        foreach ($campuses as $campusRowAll) {
+            $cidAll = (int) ($campusRowAll['id'] ?? 0);
+            $cNameAll = (string) ($campusRowAll['name'] ?? '');
+            $instAll = \App\Libraries\SchoolMapGeoService::resolveInstitution($cNameAll);
+            $campusInstitutionById[$cidAll] = $instAll;
+            $campusNameById[$cidAll] = $cNameAll;
+            $cProfileAll = \App\Libraries\SchoolMapGeoService::resolveCampusProfile($campusRowAll);
+            $campusProfileById[$cidAll] = $cProfileAll;
+            if ($cProfileAll['lat'] !== null && $cProfileAll['lng'] !== null) {
+                $campusCoordById[$cidAll] = [
+                    'lat' => $cProfileAll['lat'],
+                    'lng' => $cProfileAll['lng'],
+                    'city' => $cProfileAll['city'],
+                ];
+            }
+        }
+
+        $mapCampuses = [];
+        foreach ($visibleCampuses as $campusRow) {
+            $cid = (int) ($campusRow['id'] ?? 0);
+            $cName = (string) ($campusRow['name'] ?? '');
+            $cProfile = $campusProfileById[$cid] ?? \App\Libraries\SchoolMapGeoService::resolveCampusProfile($campusRow);
+            $instCode = $campusInstitutionById[$cid] ?? \App\Libraries\SchoolMapGeoService::resolveInstitution($cName);
+            if ($cProfile['lat'] !== null && $cProfile['lng'] !== null) {
+                if ($selectedCampusId === null || $selectedCampusId === $cid) {
+                    $mapCampuses[] = [
+                        'id' => $cid,
+                        'name' => $cName,
+                        'code' => (string) ($campusRow['campus_code'] ?? ''),
+                        'institution' => $instCode,
+                        'institution_label' => \App\Libraries\SchoolMapGeoService::institutionLabel($instCode),
+                        'city' => $cProfile['city'],
+                        'address' => $cProfile['address'],
+                        'coverage_cities' => $cProfile['coverage_cities'],
+                        'coverage_districts' => $cProfile['coverage_districts'],
+                        'lat' => $cProfile['lat'],
+                        'lng' => $cProfile['lng'],
+                        'can_edit_pin' => $this->canEditCampusPin($cid),
+                        'update_coords_url' => site_url('one-campus/campuses/' . $cid . '/coordinates'),
+                    ];
+                }
+            }
+        }
+
+        // Detect same-institution duplicate school claims across ALL campuses in selected PMB period
+        $conflictGroups = [];
+        foreach ($schoolReports as $repAll) {
+            $rowPeriod = trim((string) ($repAll['pmb_period'] ?? '')) ?: $defaultPmbPeriod;
+            if ($selectedPmbPeriod !== 'all' && $rowPeriod !== $selectedPmbPeriod) {
+                continue;
+            }
+            $repCid = (int) ($repAll['campus_id'] ?? 0);
+            $repInst = $campusInstitutionById[$repCid] ?? 'OTHER';
+            if ($repCid <= 0 || in_array($repInst, ['EXCLUDED', 'OTHER'], true)) {
+                continue;
+            }
+            $repNpsn = trim((string) ($repAll['npsn'] ?? ''));
+            $repCityKey = \App\Libraries\SchoolMapGeoService::normalizeCityKey((string) ($repAll['city'] ?? ''));
+            $schoolKey = $repNpsn !== ''
+                ? ('npsn:' . $repNpsn)
+                : ('name:' . strtolower(trim((string) ($repAll['school_name'] ?? ''))) . '|' . $repCityKey);
+            $groupKey = $repInst . '|' . $rowPeriod . '|' . $schoolKey;
+
+            if (! isset($conflictGroups[$groupKey])) {
+                $conflictGroups[$groupKey] = [
+                    'campuses' => [],
+                    'reports' => [],
+                ];
+            }
+            $conflictGroups[$groupKey]['campuses'][$repCid] = $campusNameById[$repCid] ?? (string) ($repAll['campus_name'] ?? ('Kampus #' . $repCid));
+            $conflictGroups[$groupKey]['reports'][] = [
+                'id' => (int) ($repAll['id'] ?? 0),
+                'campus_id' => $repCid,
+            ];
+        }
+
+        $conflictMetaByReportId = [];
+        $conflictGroupKeyByReportId = [];
+        foreach ($conflictGroups as $gKey => $grp) {
+            if (count($grp['campuses']) < 2) {
+                continue;
+            }
+            foreach ($grp['reports'] as $gRep) {
+                $rid = (int) $gRep['id'];
+                $rcid = (int) $gRep['campus_id'];
+                $otherNames = [];
+                foreach ($grp['campuses'] as $ocid => $ocName) {
+                    if ($ocid !== $rcid) {
+                        $otherNames[] = $ocName;
+                    }
+                }
+                $conflictMetaByReportId[$rid] = $otherNames;
+                $conflictGroupKeyByReportId[$rid] = $gKey;
+            }
+        }
+
+        // Aggregate national school totals per normalized city key
+        $nationalCityTotals = [];
+        $nationalCityRows = \Illuminate\Support\Facades\DB::table('national_schools')
+            ->select('city', \Illuminate\Support\Facades\DB::raw('COUNT(*) AS total'))
+            ->groupBy('city')
+            ->get();
+        foreach ($nationalCityRows as $ncRow) {
+            $rawCity = trim((string) ($ncRow->city ?? ''));
+            if ($rawCity === '') {
+                continue;
+            }
+            $nKey = \App\Libraries\SchoolMapGeoService::normalizeCityKey($rawCity);
+            if ($nKey === '') {
+                continue;
+            }
+            $nationalCityTotals[$nKey] = ($nationalCityTotals[$nKey] ?? 0) + (int) ($ncRow->total ?? 0);
+        }
+
+        $histByInst = [];
+        foreach (['UBSI', 'UNM', 'CYBER'] as $hInst) {
+            $histByInst[$hInst] = \App\Models\PmbHistoricalSchoolStatModel::fetchInstitutionMap($hInst);
+        }
+
+        $mapSchools = [];
+        $cityBuckets = [];
+        $totalPmbSum = 0;
+        $bjsActiveTotal = 0;
+        $visibleConflictGroupKeys = [];
+
+        foreach ($filteredSchoolReports as $row) {
+            $rowId = (int) ($row['id'] ?? 0);
+            $cid = (int) ($row['campus_id'] ?? 0);
+            $instCode = $campusInstitutionById[$cid] ?? 'OTHER';
+            $isConflict = isset($conflictMetaByReportId[$rowId]);
+            if ($isConflict && isset($conflictGroupKeyByReportId[$rowId])) {
+                $visibleConflictGroupKeys[$conflictGroupKeyByReportId[$rowId]] = true;
+            }
+            $npsn = trim((string) ($row['npsn'] ?? ''));
+            $natRow = $npsn !== '' ? ($nationalByNpsn[$npsn] ?? null) : null;
+            $cCoord = $campusCoordById[$cid] ?? null;
+
+            $geo = \App\Libraries\SchoolMapGeoService::resolveSchoolPoint($row, $natRow, $cCoord);
+            $hasMou = trim((string) ($row['mou_file'] ?? '')) !== '' || trim((string) ($row['mou_drive_link'] ?? '')) !== '';
+            $bjsStatus = (string) ($row['bjs_status'] ?? 'Belum Aktif');
+            $pmbCount = (int) ($row['pmb_count'] ?? 0);
+            $totalPmbSum += $pmbCount;
+            if ($bjsStatus === 'Aktif') {
+                $bjsActiveTotal++;
+            }
+
+            $resolvedCity = $geo['resolved_city'] !== '' ? $geo['resolved_city'] : 'LAINNYA';
+            $cityKey = \App\Libraries\SchoolMapGeoService::normalizeCityKey($resolvedCity);
+            if ($cityKey === '') {
+                $cityKey = 'LAINNYA';
+            }
+
+            $mapSchools[] = [
+                'id' => $rowId,
+                'school_name' => (string) ($row['school_name'] ?? '-'),
+                'npsn' => $npsn,
+                'school_type' => (string) ($row['school_type'] ?? 'SMA'),
+                'school_status' => (string) ($row['school_status'] ?? 'Negeri'),
+                'campus_id' => $cid,
+                'campus_name' => (string) ($row['campus_name'] ?? 'Semua Kampus'),
+                'campus_code' => (string) ($row['campus_kode_kampus'] ?? ''),
+                'institution' => $instCode,
+                'institution_label' => \App\Libraries\SchoolMapGeoService::institutionLabel($instCode),
+                'is_conflict' => $isConflict,
+                'conflict_campuses' => $conflictMetaByReportId[$rowId] ?? [],
+                'city' => $resolvedCity,
+                'city_key' => $cityKey,
+                'district' => $geo['district'],
+                'subdistrict' => $geo['subdistrict'],
+                'address' => $geo['address'],
+                'bjs_status' => $bjsStatus,
+                'has_mou' => $hasMou,
+                'mou_url' => ! empty($row['mou_file']) ? site_url('one-campus/schools/' . $row['id'] . '/mou') : '',
+                'mou_drive_link' => (string) ($row['mou_drive_link'] ?? ''),
+                'pmb_count' => $pmbCount,
+                'hist_pmb_2026_campus' => ($npsn !== '' && isset($histByInst[$instCode])) ? (int) ($histByInst[$instCode]['by_npsn_campus'][$npsn][$cid] ?? 0) : 0,
+                'hist_pmb_2026_inst' => ($npsn !== '' && isset($histByInst[$instCode])) ? (int) ($histByInst[$instCode]['by_npsn_inst'][$npsn] ?? 0) : 0,
+                'lat' => $geo['lat'],
+                'lng' => $geo['lng'],
+                'precision' => $geo['precision'],
+                'edit_url' => site_url('one-campus/schools/' . $row['id'] . '/edit'),
+                'geocode_url' => site_url('one-campus/schools/' . $row['id'] . '/coordinates'),
+            ];
+
+            if (! isset($cityBuckets[$cityKey])) {
+                $cityCenter = \App\Libraries\SchoolMapGeoService::cityCoordinates($resolvedCity)
+                    ?? ['lat' => $geo['lat'], 'lng' => $geo['lng']];
+                $cityBuckets[$cityKey] = [
+                    'city' => $resolvedCity,
+                    'city_key' => $cityKey,
+                    'partner_count' => 0,
+                    'mou_uploaded' => 0,
+                    'bjs_active' => 0,
+                    'pmb_total' => 0,
+                    'npsns' => [],
+                    'lat' => $cityCenter['lat'],
+                    'lng' => $cityCenter['lng'],
+                ];
+            }
+
+            $cityBuckets[$cityKey]['partner_count']++;
+            if ($hasMou) {
+                $cityBuckets[$cityKey]['mou_uploaded']++;
+            }
+            if ($bjsStatus === 'Aktif') {
+                $cityBuckets[$cityKey]['bjs_active']++;
+            }
+            $cityBuckets[$cityKey]['pmb_total'] += $pmbCount;
+            if ($npsn !== '') {
+                $cityBuckets[$cityKey]['npsns'][$npsn] = true;
+            }
+        }
+
+        // When filtered to a specific campus, ensure its coverage cities always appear in Gap Analysis even with 0 partners
+        if ($selectedCampusId !== null && isset($campusProfileById[$selectedCampusId])) {
+            $covRaw = (string) ($campusProfileById[$selectedCampusId]['coverage_cities'] ?? '');
+            foreach (array_filter(array_map('trim', explode(',', $covRaw))) as $covCity) {
+                $covKey = \App\Libraries\SchoolMapGeoService::normalizeCityKey($covCity);
+                if ($covKey !== '' && ! isset($cityBuckets[$covKey])) {
+                    $covCenter = \App\Libraries\SchoolMapGeoService::cityCoordinates($covCity)
+                        ?? ['lat' => $campusCoordById[$selectedCampusId]['lat'] ?? -6.2088, 'lng' => $campusCoordById[$selectedCampusId]['lng'] ?? 106.8456];
+                    $cityBuckets[$covKey] = [
+                        'city' => $covCity,
+                        'city_key' => $covKey,
+                        'partner_count' => 0,
+                        'mou_uploaded' => 0,
+                        'bjs_active' => 0,
+                        'pmb_total' => 0,
+                        'npsns' => [],
+                        'lat' => $covCenter['lat'],
+                        'lng' => $covCenter['lng'],
+                    ];
+                }
+            }
+        }
+
+        $cityCoverage = [];
+        foreach ($cityBuckets as $cKey => $bucket) {
+            $natTotal = (int) ($nationalCityTotals[$cKey] ?? 0);
+            $matchedPartners = count($bucket['npsns']) > 0 ? count($bucket['npsns']) : $bucket['partner_count'];
+            $unpartnered = $natTotal > 0 ? max(0, $natTotal - $matchedPartners) : 0;
+            $penetrationPct = $natTotal > 0 ? round(min(100, ($matchedPartners / $natTotal) * 100), 1) : null;
+
+            $cityCoverage[] = [
+                'city' => $bucket['city'],
+                'city_key' => $cKey,
+                'partner_count' => $bucket['partner_count'],
+                'mou_uploaded' => $bucket['mou_uploaded'],
+                'bjs_active' => $bucket['bjs_active'],
+                'pmb_total' => $bucket['pmb_total'],
+                'national_total' => $natTotal,
+                'unpartnered_count' => $unpartnered,
+                'penetration_pct' => $penetrationPct,
+                'lat' => $bucket['lat'],
+                'lng' => $bucket['lng'],
+            ];
+        }
+
+        usort($cityCoverage, static function (array $a, array $b): int {
+            if ($b['partner_count'] !== $a['partner_count']) {
+                return $b['partner_count'] <=> $a['partner_count'];
+            }
+            return strcasecmp($a['city'], $b['city']);
+        });
+
+        $selectedRecCampusId = $selectedCampusId ?: (int) (($visibleCampuses[0]['id'] ?? 0));
+
+        return $this->render('pages/one_campus_schools_map', [
+            'title' => 'Peta Mitra Sekolah - One Campus Sixty School',
+            'active' => 'one-campus-school-map',
+            'campuses' => $visibleCampuses,
+            'selectedOneCampusId' => $selectedCampusId,
+            'selectedRecCampusId' => $selectedRecCampusId,
+            'isCampusScopedUser' => $campusScope !== null && $campusScope > 0,
+            'selectedOneCampusName' => $this->campusNameById($campuses, $selectedCampusId),
+            'defaultPmbPeriod' => $defaultPmbPeriod,
+            'selectedPmbPeriod' => $selectedPmbPeriod,
+            'availablePmbPeriods' => $availablePmbPeriods,
+            'pmbPeriodCounts' => $pmbPeriodCounts,
+            'mapSchools' => $mapSchools,
+            'mapCampuses' => $mapCampuses,
+            'cityCoverage' => $cityCoverage,
+            'mapSummary' => [
+                'total_schools' => count($mapSchools),
+                'bjs_active' => $bjsActiveTotal,
+                'city_count' => count($cityCoverage),
+                'pmb_total' => $totalPmbSum,
+                'conflict_count' => count($visibleConflictGroupKeys),
+            ],
+        ]);
+    }
+
+    public function oneCampusSchoolsMapRecommendations()
+    {
+        $cityParam = trim((string) ($this->request->getGet('city') ?? ''));
+        if ($cityParam === '') {
+            return $this->response->setJSON([
+                'status' => 'error',
+                'message' => 'Parameter kota wajib diisi.',
+            ]);
+        }
+
+        $targetKey = \App\Libraries\SchoolMapGeoService::normalizeCityKey($cityParam);
+        $defaultPmbPeriod = \App\Models\SystemSettingModel::getSetting('one_campus_default_pmb_period', 'Agustus 2026 - September 2027');
+        $selectedPmbPeriod = trim((string) ($this->request->getGet('pmb_period') ?? $defaultPmbPeriod));
+        $districtFilter = trim((string) ($this->request->getGet('district') ?? ''));
+        $typeFilter = strtoupper(trim((string) ($this->request->getGet('type') ?? '')));
+        $searchQ = trim((string) ($this->request->getGet('q') ?? ''));
+        $sortBy = strtolower(trim((string) ($this->request->getGet('sort') ?? 'distance')));
+        if (! in_array($sortBy, ['distance', 'hist_pmb'], true)) {
+            $sortBy = 'distance';
+        }
+
+        // Find matching raw city names inside national_schools
+        $allNatCities = \Illuminate\Support\Facades\DB::table('national_schools')
+            ->select('city')
+            ->distinct()
+            ->pluck('city')
+            ->all();
+        $matchingCityNames = [];
+        foreach ($allNatCities as $rawCity) {
+            $rawCityStr = trim((string) $rawCity);
+            if ($rawCityStr !== '' && \App\Libraries\SchoolMapGeoService::normalizeCityKey($rawCityStr) === $targetKey) {
+                $matchingCityNames[] = $rawCityStr;
+            }
+        }
+
+        if ($matchingCityNames === []) {
+            return $this->response->setJSON([
+                'status' => 'success',
+                'city' => $cityParam,
+                'total_unpartnered' => 0,
+                'districts' => [],
+                'items' => [],
+            ]);
+        }
+
+        // Collect already-partnered NPSNs in active campus/PMB scope
+        $schoolReports = (new OneCampusSchoolReportModel())->select('npsn, pmb_period')->findAll();
+        $partneredNpsns = [];
+        foreach ($schoolReports as $sr) {
+            $rowPeriod = trim((string) ($sr['pmb_period'] ?? '')) ?: $defaultPmbPeriod;
+            if ($selectedPmbPeriod !== 'all' && $rowPeriod !== $selectedPmbPeriod) {
+                continue;
+            }
+            $n = trim((string) ($sr['npsn'] ?? ''));
+            if ($n !== '') {
+                $partneredNpsns[$n] = true;
+            }
+        }
+        $partneredList = array_keys($partneredNpsns);
+
+        // Districts in this city for filter dropdown
+        $districts = \Illuminate\Support\Facades\DB::table('national_schools')
+            ->whereIn('city', $matchingCityNames)
+            ->whereNotNull('district')
+            ->where('district', '!=', '')
+            ->distinct()
+            ->orderBy('district', 'ASC')
+            ->pluck('district')
+            ->all();
+
+        $query = \Illuminate\Support\Facades\DB::table('national_schools')
+            ->whereIn('city', $matchingCityNames);
+        if ($partneredList !== []) {
+            $query->whereNotIn('npsn', $partneredList);
+        }
+        if ($districtFilter !== '') {
+            $query->where('district', $districtFilter);
+        }
+        if ($typeFilter !== '' && in_array($typeFilter, ['SMA', 'SMK', 'MA'], true)) {
+            $query->where('school_type', 'like', '%' . $typeFilter . '%');
+        }
+        if ($searchQ !== '') {
+            $query->where(static function ($q) use ($searchQ) {
+                $q->where('name', 'like', '%' . $searchQ . '%')
+                    ->orWhere('npsn', 'like', '%' . $searchQ . '%')
+                    ->orWhere('district', 'like', '%' . $searchQ . '%');
+            });
+        }
+
+        $totalUnpartnered = (clone $query)->count();
+        $rows = $query->orderBy('name', 'ASC')->limit(80)->get();
+
+        $items = [];
+        foreach ($rows as $row) {
+            $items[] = [
+                'npsn' => (string) ($row->npsn ?? ''),
+                'name' => (string) ($row->name ?? '-'),
+                'school_type' => (string) ($row->school_type ?? '-'),
+                'school_status' => (string) ($row->school_status ?? '-'),
+                'city' => (string) ($row->city ?? ''),
+                'district' => (string) ($row->district ?? '-'),
+                'subdistrict' => (string) ($row->subdistrict ?? ''),
+                'address' => (string) ($row->address ?? '-'),
+            ];
+        }
+
+        return $this->response->setJSON([
+            'status' => 'success',
+            'city' => $cityParam,
+            'total_unpartnered' => $totalUnpartnered,
+            'districts' => $districts,
+            'items' => $items,
+        ]);
+    }
+
+    public function oneCampusCampusRecommendations()
+    {
+        \App\Models\NationalSchoolModel::ensureGeoColumnsOnce();
+        OneCampusSchoolReportModel::ensureGeoColumnsOnce();
+        CampusModel::ensureLocationColumnsOnce();
+        CampusModel::seedDefaultCampusLocationsOnce();
+        \App\Models\PmbHistoricalSchoolStatModel::ensureTableOnce();
+
+        $campusScope = $this->currentOneCampusScope();
+        $requestedCampusId = (int) ($this->request->getGet('campus_id') ?? 0);
+        if ($campusScope !== null && $campusScope > 0) {
+            $requestedCampusId = $campusScope;
+        }
+
+        $campus = $requestedCampusId > 0 ? (new CampusModel())->find($requestedCampusId) : null;
+        if (! $campus) {
+            return $this->response->setStatusCode(404)->setJSON([
+                'status' => 'error',
+                'message' => 'Kampus tidak ditemukan.',
+            ]);
+        }
+
+        $defaultPmbPeriod = \App\Models\SystemSettingModel::getSetting('one_campus_default_pmb_period', 'Agustus 2026 - September 2027');
+        $selectedPmbPeriod = trim((string) ($this->request->getGet('pmb_period') ?? $defaultPmbPeriod));
+        if ($selectedPmbPeriod === '') {
+            $selectedPmbPeriod = $defaultPmbPeriod;
+        }
+        $radiusKm = (int) ($this->request->getGet('radius_km') ?? 10);
+        if (! in_array($radiusKm, [5, 10, 15, 20], true)) {
+            $radiusKm = 10;
+        }
+        $tier = strtolower(trim((string) ($this->request->getGet('tier') ?? 'ring1')));
+        if (! in_array($tier, ['renewal', 'ring1', 'ring2', 'conflicts'], true)) {
+            $tier = 'ring1';
+        }
+        $typeFilter = strtoupper(trim((string) ($this->request->getGet('type') ?? '')));
+        $searchQ = trim((string) ($this->request->getGet('q') ?? ''));
+        $sortBy = strtolower(trim((string) ($this->request->getGet('sort') ?? 'distance')));
+        if (! in_array($sortBy, ['distance', 'hist_pmb'], true)) {
+            $sortBy = 'distance';
+        }
+
+        $profile = \App\Libraries\SchoolMapGeoService::resolveCampusProfile($campus);
+        $cLat = $profile['lat'];
+        $cLng = $profile['lng'];
+
+        $coverageCityKeys = [];
+        foreach (array_filter(array_map('trim', explode(',', (string) $profile['coverage_cities']))) as $covCity) {
+            $k = \App\Libraries\SchoolMapGeoService::normalizeCityKey($covCity);
+            if ($k !== '') {
+                $coverageCityKeys[$k] = true;
+            }
+        }
+        if ($coverageCityKeys === [] && $profile['city'] !== '') {
+            $k = \App\Libraries\SchoolMapGeoService::normalizeCityKey($profile['city']);
+            if ($k !== '') {
+                $coverageCityKeys[$k] = true;
+            }
+        }
+
+        $ring1DistrictKeys = [];
+        foreach (array_filter(array_map('trim', explode(',', (string) $profile['coverage_districts']))) as $covDist) {
+            $dk = \App\Libraries\SchoolMapGeoService::normalizeDistrictKey($covDist);
+            if ($dk !== '') {
+                $ring1DistrictKeys[$dk] = true;
+            }
+        }
+
+        // Build full campus profile + institution directory for per-institution conflict & distance checks
+        $campusInstById = [];
+        $campusMeta = [];
+        foreach ((new CampusModel())->orderBy('name', 'ASC')->findAll() as $cItem) {
+            $cid = (int) ($cItem['id'] ?? 0);
+            $cName = (string) ($cItem['name'] ?? '');
+            $instCode = \App\Libraries\SchoolMapGeoService::resolveInstitution($cName);
+            $campusInstById[$cid] = $instCode;
+            if ($cid <= 0 || in_array($instCode, ['EXCLUDED', 'OTHER'], true)) {
+                continue;
+            }
+            $cProf = \App\Libraries\SchoolMapGeoService::resolveCampusProfile($cItem);
+            $cCityKeys = [];
+            foreach (array_filter(array_map('trim', explode(',', (string) $cProf['coverage_cities']))) as $cc) {
+                $ck = \App\Libraries\SchoolMapGeoService::normalizeCityKey($cc);
+                if ($ck !== '') {
+                    $cCityKeys[$ck] = true;
+                }
+            }
+            if ($cCityKeys === [] && $cProf['city'] !== '') {
+                $ck = \App\Libraries\SchoolMapGeoService::normalizeCityKey($cProf['city']);
+                if ($ck !== '') {
+                    $cCityKeys[$ck] = true;
+                }
+            }
+            $cDistKeys = [];
+            foreach (array_filter(array_map('trim', explode(',', (string) $cProf['coverage_districts']))) as $cd) {
+                $dk = \App\Libraries\SchoolMapGeoService::normalizeDistrictKey($cd);
+                if ($dk !== '') {
+                    $cDistKeys[$dk] = true;
+                }
+            }
+            $campusMeta[$cid] = [
+                'id' => $cid,
+                'name' => $cName,
+                'institution' => $instCode,
+                'institution_label' => \App\Libraries\SchoolMapGeoService::institutionLabel($instCode),
+                'city' => $cProf['city'],
+                'lat' => $cProf['lat'],
+                'lng' => $cProf['lng'],
+                'city_keys' => $cCityKeys,
+                'district_keys' => $cDistKeys,
+            ];
+        }
+
+        $targetInstitution = $campusInstById[$requestedCampusId]
+            ?? \App\Libraries\SchoolMapGeoService::resolveInstitution((string) ($campus['name'] ?? ''));
+
+        $instHist = ! in_array($targetInstitution, ['EXCLUDED', 'OTHER'], true)
+            ? \App\Models\PmbHistoricalSchoolStatModel::fetchInstitutionMap($targetInstitution)
+            : null;
+        $histByNpsnCampus = $instHist['by_npsn_campus'] ?? [];
+        $histByNpsnInst = $instHist['by_npsn_inst'] ?? [];
+
+        $sameInstOtherCampuses = [];
+        $nearbySameInstCampuses = [];
+        if (! in_array($targetInstitution, ['EXCLUDED', 'OTHER'], true)) {
+            foreach ($campusMeta as $otherCid => $otherInfo) {
+                if ($otherCid === $requestedCampusId || $otherInfo['institution'] !== $targetInstitution) {
+                    continue;
+                }
+                $sameInstOtherCampuses[] = $otherInfo;
+                if ($cLat !== null && $cLng !== null && $otherInfo['lat'] !== null && $otherInfo['lng'] !== null) {
+                    $pairDistKm = \App\Libraries\SchoolMapGeoService::haversineKm($cLat, $cLng, $otherInfo['lat'], $otherInfo['lng']);
+                    if ($pairDistKm <= ($radiusKm * 2)) {
+                        $nearbySameInstCampuses[] = [
+                            'id' => $otherInfo['id'],
+                            'name' => $otherInfo['name'],
+                            'city' => $otherInfo['city'],
+                            'lat' => $otherInfo['lat'],
+                            'lng' => $otherInfo['lng'],
+                            'distance_km' => $pairDistKm,
+                        ];
+                    }
+                }
+            }
+            usort($nearbySameInstCampuses, static fn (array $a, array $b): int => $a['distance_km'] <=> $b['distance_km']);
+        }
+
+        $nearestOtherCampusFn = static function (?float $sLat, ?float $sLng, ?float $ownDist) use ($sameInstOtherCampuses): array {
+            if ($sLat === null || $sLng === null || $sameInstOtherCampuses === []) {
+                return [null, null, null, null, false];
+            }
+            $bestName = null;
+            $bestDist = null;
+            $bestLat = null;
+            $bestLng = null;
+            foreach ($sameInstOtherCampuses as $otherInfo) {
+                if ($otherInfo['lat'] === null || $otherInfo['lng'] === null) {
+                    continue;
+                }
+                $d = \App\Libraries\SchoolMapGeoService::haversineKm($sLat, $sLng, $otherInfo['lat'], $otherInfo['lng']);
+                if ($bestDist === null || $d < $bestDist) {
+                    $bestDist = $d;
+                    $bestName = $otherInfo['name'];
+                    $bestLat = $otherInfo['lat'];
+                    $bestLng = $otherInfo['lng'];
+                }
+            }
+            $closerToOther = ($bestDist !== null && $ownDist !== null && ($ownDist - $bestDist) >= 0.5);
+            return [$bestName, $bestDist, $bestLat, $bestLng, $closerToOther];
+        };
+
+        // Load all Sixty School rows once for same-institution anti-conflict + renewal + conflicts tab
+        $allReports = (new OneCampusSchoolReportModel())->orderBy('created_at', 'DESC')->findAll();
+        $partneredNpsnsActive = [];
+        $activeCampusPartnerCount = 0;
+        $activeCampusSchoolNames = [];
+        $prevCampusRows = [];
+        $scopedPeriodReports = [];
+        $reportNpsns = [];
+
+        foreach ($allReports as $rep) {
+            $rowPeriod = trim((string) ($rep['pmb_period'] ?? '')) ?: $defaultPmbPeriod;
+            $repCampusId = (int) ($rep['campus_id'] ?? 0);
+            $repNpsn = trim((string) ($rep['npsn'] ?? ''));
+            $repNameKey = strtolower(trim((string) ($rep['school_name'] ?? '')));
+
+            $inSelectedPeriod = ($selectedPmbPeriod === 'all' || $rowPeriod === $selectedPmbPeriod);
+            if ($inSelectedPeriod) {
+                $rep['_resolved_period'] = $rowPeriod;
+                $scopedPeriodReports[] = $rep;
+                if ($repNpsn !== '') {
+                    $reportNpsns[$repNpsn] = true;
+                }
+
+                $repInst = $campusInstById[$repCampusId] ?? 'OTHER';
+                $sameInstOrSelf = ($repCampusId === $requestedCampusId)
+                    || (! in_array($targetInstitution, ['EXCLUDED', 'OTHER'], true) && $repInst === $targetInstitution);
+                if ($repNpsn !== '' && $sameInstOrSelf) {
+                    $partneredNpsnsActive[$repNpsn] = true;
+                }
+                if ($repCampusId === $requestedCampusId) {
+                    $activeCampusPartnerCount++;
+                    if ($repNameKey !== '') {
+                        $activeCampusSchoolNames[$repNameKey] = true;
+                    }
+                }
+            } elseif ($repCampusId === $requestedCampusId) {
+                $prevCampusRows[] = $rep;
+                if ($repNpsn !== '') {
+                    $reportNpsns[$repNpsn] = true;
+                }
+            }
+        }
+
+        // Batch-load matching national_schools for partner reports & renewals
+        $nationalByNpsn = [];
+        if ($reportNpsns !== []) {
+            $natRows = (new \App\Models\NationalSchoolModel())
+                ->whereIn('npsn', array_keys($reportNpsns))
+                ->findAll();
+            foreach ($natRows as $nat) {
+                $nationalByNpsn[trim((string) ($nat['npsn'] ?? ''))] = $nat;
+            }
+        }
+
+        // Tier: Renewal schools (partnered by this campus in prior periods, not yet in selected active period)
+        $renewalList = [];
+        $seenRenewalKey = [];
+        usort($prevCampusRows, static fn (array $a, array $b): int => ((int) ($b['pmb_count'] ?? 0)) <=> ((int) ($a['pmb_count'] ?? 0)));
+        foreach ($prevCampusRows as $pr) {
+            $pNpsn = trim((string) ($pr['npsn'] ?? ''));
+            $pNameKey = strtolower(trim((string) ($pr['school_name'] ?? '')));
+            if (($pNpsn !== '' && isset($partneredNpsnsActive[$pNpsn])) || ($pNameKey !== '' && isset($activeCampusSchoolNames[$pNameKey]))) {
+                continue;
+            }
+            $dedupeKey = $pNpsn !== '' ? ('npsn:' . $pNpsn) : ('name:' . $pNameKey);
+            if (isset($seenRenewalKey[$dedupeKey])) {
+                continue;
+            }
+            $seenRenewalKey[$dedupeKey] = true;
+
+            $rowType = strtoupper(trim((string) ($pr['school_type'] ?? '')));
+            if ($typeFilter !== '' && in_array($typeFilter, ['SMA', 'SMK', 'MA'], true) && $rowType !== $typeFilter) {
+                continue;
+            }
+            if ($searchQ !== '') {
+                $hay = strtolower(($pr['school_name'] ?? '') . ' ' . $pNpsn . ' ' . ($pr['city'] ?? ''));
+                if (! str_contains($hay, strtolower($searchQ))) {
+                    continue;
+                }
+            }
+
+            $natRow = $pNpsn !== '' ? ($nationalByNpsn[$pNpsn] ?? null) : null;
+            $sLat = null;
+            $sLng = null;
+            $geoPrec = 'none';
+            if (is_numeric($pr['latitude'] ?? null) && is_numeric($pr['longitude'] ?? null)) {
+                $sLat = (float) $pr['latitude'];
+                $sLng = (float) $pr['longitude'];
+                $geoPrec = 'exact';
+            } elseif ($natRow && is_numeric($natRow['latitude'] ?? null) && is_numeric($natRow['longitude'] ?? null)) {
+                $sLat = (float) $natRow['latitude'];
+                $sLng = (float) $natRow['longitude'];
+                $geoPrec = trim((string) ($natRow['geo_precision'] ?? '')) === 'exact' ? 'exact' : 'district';
+            }
+            $distKm = ($sLat !== null && $sLng !== null && $cLat !== null && $cLng !== null)
+                ? \App\Libraries\SchoolMapGeoService::haversineKm($cLat, $cLng, $sLat, $sLng)
+                : null;
+            [$nName, $nDist, $nLat, $nLng, $closerToOther] = $nearestOtherCampusFn($sLat, $sLng, $distKm);
+
+            $renewalList[] = [
+                'npsn' => $pNpsn,
+                'name' => (string) ($pr['school_name'] ?? '-'),
+                'school_type' => (string) ($pr['school_type'] ?? 'SMA'),
+                'school_status' => (string) ($pr['school_status'] ?? 'Negeri'),
+                'city' => (string) (($pr['city'] ?? '') ?: ($natRow['city'] ?? '-')),
+                'district' => (string) ($pr['pmb_period'] ?? 'Periode Lalu'),
+                'address' => trim((string) ($pr['contact_name'] ?? '')) !== ''
+                    ? ('PIC: ' . $pr['contact_name'] . ' (' . ($pr['contact_phone'] ?? '-') . ') • PMB lalu: ' . ((int) ($pr['pmb_count'] ?? 0)) . ' Mhs')
+                    : ('PMB periode lalu: ' . ((int) ($pr['pmb_count'] ?? 0)) . ' Mhs'),
+                'prev_pmb_count' => (int) ($pr['pmb_count'] ?? 0),
+                'hist_pmb_2026_campus' => $pNpsn !== '' ? (int) ($histByNpsnCampus[$pNpsn][$requestedCampusId] ?? 0) : 0,
+                'hist_pmb_2026_inst' => $pNpsn !== '' ? (int) ($histByNpsnInst[$pNpsn] ?? 0) : 0,
+                'lat' => $sLat,
+                'lng' => $sLng,
+                'geo_precision' => $geoPrec,
+                'distance_km' => $distKm,
+                'within_radius' => $distKm !== null ? ($distKm <= $radiusKm) : false,
+                'nearest_other_campus_name' => $nName,
+                'nearest_other_distance_km' => $nDist,
+                'nearest_other_campus_lat' => $nLat,
+                'nearest_other_campus_lng' => $nLng,
+                'closer_to_other_same_inst' => $closerToOther,
+                'badge' => 'Renewal (' . ((int) ($pr['pmb_count'] ?? 0)) . ' Mhs)',
+            ];
+        }
+        if ($sortBy === 'hist_pmb' && $renewalList !== []) {
+            usort($renewalList, static function (array $a, array $b): int {
+                if ($b['hist_pmb_2026_campus'] !== $a['hist_pmb_2026_campus']) {
+                    return $b['hist_pmb_2026_campus'] <=> $a['hist_pmb_2026_campus'];
+                }
+                if ($b['hist_pmb_2026_inst'] !== $a['hist_pmb_2026_inst']) {
+                    return $b['hist_pmb_2026_inst'] <=> $a['hist_pmb_2026_inst'];
+                }
+                if ($b['prev_pmb_count'] !== $a['prev_pmb_count']) {
+                    return $b['prev_pmb_count'] <=> $a['prev_pmb_count'];
+                }
+                return ($a['distance_km'] ?? 999999.0) <=> ($b['distance_km'] ?? 999999.0);
+            });
+        }
+
+        // Match raw city names & districts in national_schools for fallback / Ring 2 scoping
+        $matchingNatCities = [];
+        if ($coverageCityKeys !== []) {
+            $allNatCities = \Illuminate\Support\Facades\DB::table('national_schools')
+                ->select('city')
+                ->distinct()
+                ->pluck('city')
+                ->all();
+            foreach ($allNatCities as $rawC) {
+                $rawStr = trim((string) $rawC);
+                if ($rawStr !== '' && isset($coverageCityKeys[\App\Libraries\SchoolMapGeoService::normalizeCityKey($rawStr)])) {
+                    $matchingNatCities[] = $rawStr;
+                }
+            }
+        }
+
+        $ring1DistrictRaw = [];
+        if ($matchingNatCities !== [] && $ring1DistrictKeys !== []) {
+            $allNatDistricts = \Illuminate\Support\Facades\DB::table('national_schools')
+                ->whereIn('city', $matchingNatCities)
+                ->select('district')
+                ->distinct()
+                ->pluck('district')
+                ->all();
+            foreach ($allNatDistricts as $rawD) {
+                $rawDStr = trim((string) $rawD);
+                if ($rawDStr !== '' && isset($ring1DistrictKeys[\App\Libraries\SchoolMapGeoService::normalizeDistrictKey($rawDStr)])) {
+                    $ring1DistrictRaw[] = $rawDStr;
+                }
+            }
+        }
+
+        $partneredList = array_keys($partneredNpsnsActive);
+        $hasCampusCoords = ($cLat !== null && $cLng !== null);
+        $haversineSql = '(6371 * ACOS(LEAST(1, GREATEST(-1, COS(RADIANS(?)) * COS(RADIANS(latitude)) * COS(RADIANS(longitude) - RADIANS(?)) + SIN(RADIANS(?)) * SIN(RADIANS(latitude))))))';
+
+        $buildNationalQuery = function (bool $isRing1) use ($hasCampusCoords, $cLat, $cLng, $radiusKm, $haversineSql, $matchingNatCities, $ring1DistrictRaw, $partneredList, $typeFilter, $searchQ) {
+            $q = \Illuminate\Support\Facades\DB::table('national_schools');
+
+            if ($hasCampusCoords) {
+                $latDelta = ($radiusKm / 111.0) + 0.02;
+                $lngDelta = ($radiusKm / (111.0 * max(0.2, cos(deg2rad($cLat))))) + 0.02;
+                $minLat = $cLat - $latDelta;
+                $maxLat = $cLat + $latDelta;
+                $minLng = $cLng - $lngDelta;
+                $maxLng = $cLng + $lngDelta;
+
+                if ($isRing1) {
+                    $q->where(static function ($outer) use ($cLat, $cLng, $minLat, $maxLat, $minLng, $maxLng, $radiusKm, $haversineSql, $matchingNatCities, $ring1DistrictRaw) {
+                        $outer->where(static function ($geoQ) use ($cLat, $cLng, $minLat, $maxLat, $minLng, $maxLng, $radiusKm, $haversineSql) {
+                            $geoQ->whereNotNull('latitude')
+                                ->whereNotNull('longitude')
+                                ->whereBetween('latitude', [$minLat, $maxLat])
+                                ->whereBetween('longitude', [$minLng, $maxLng])
+                                ->whereRaw("{$haversineSql} <= ?", [$cLat, $cLng, $cLat, $radiusKm]);
+                        });
+                        if ($matchingNatCities !== [] && $ring1DistrictRaw !== []) {
+                            $outer->orWhere(static function ($fb) use ($matchingNatCities, $ring1DistrictRaw) {
+                                $fb->whereNull('latitude')
+                                    ->whereIn('city', $matchingNatCities)
+                                    ->whereIn('district', $ring1DistrictRaw);
+                            });
+                        }
+                    });
+                } else {
+                    if ($matchingNatCities !== []) {
+                        $q->whereIn('city', $matchingNatCities);
+                    } else {
+                        $maxRing2 = $radiusKm * 3;
+                        $latDelta2 = ($maxRing2 / 111.0) + 0.05;
+                        $lngDelta2 = ($maxRing2 / (111.0 * max(0.2, cos(deg2rad($cLat))))) + 0.05;
+                        $q->whereNotNull('latitude')
+                            ->whereNotNull('longitude')
+                            ->whereBetween('latitude', [$cLat - $latDelta2, $cLat + $latDelta2])
+                            ->whereBetween('longitude', [$cLng - $lngDelta2, $cLng + $lngDelta2])
+                            ->whereRaw("{$haversineSql} <= ?", [$cLat, $cLng, $cLat, $maxRing2]);
+                    }
+                    $q->where(static function ($outer) use ($cLat, $cLng, $radiusKm, $haversineSql, $ring1DistrictRaw) {
+                        $outer->where(static function ($geoQ) use ($cLat, $cLng, $radiusKm, $haversineSql) {
+                            $geoQ->whereNotNull('latitude')
+                                ->whereNotNull('longitude')
+                                ->whereRaw("{$haversineSql} > ?", [$cLat, $cLng, $cLat, $radiusKm]);
+                        })->orWhere(static function ($fb) use ($ring1DistrictRaw) {
+                            $fb->whereNull('latitude');
+                            if ($ring1DistrictRaw !== []) {
+                                $fb->whereNotIn('district', $ring1DistrictRaw);
+                            }
+                        });
+                    });
+                }
+            } else {
+                if ($matchingNatCities === []) {
+                    return null;
+                }
+                if ($isRing1 && $ring1DistrictRaw === []) {
+                    return null;
+                }
+                $q->whereIn('city', $matchingNatCities);
+                if ($isRing1) {
+                    $q->whereIn('district', $ring1DistrictRaw);
+                } elseif ($ring1DistrictRaw !== []) {
+                    $q->whereNotIn('district', $ring1DistrictRaw);
+                }
+            }
+
+            if ($partneredList !== []) {
+                $q->whereNotIn('npsn', $partneredList);
+            }
+            if ($typeFilter !== '' && in_array($typeFilter, ['SMA', 'SMK', 'MA'], true)) {
+                $q->where('school_type', 'like', '%' . $typeFilter . '%');
+            }
+            if ($searchQ !== '') {
+                $q->where(static function ($sub) use ($searchQ) {
+                    $sub->where('name', 'like', '%' . $searchQ . '%')
+                        ->orWhere('npsn', 'like', '%' . $searchQ . '%')
+                        ->orWhere('district', 'like', '%' . $searchQ . '%');
+                });
+            }
+
+            return $q;
+        };
+
+        $qRing1 = $buildNationalQuery(true);
+        $qRing2 = $buildNationalQuery(false);
+        $ring1Count = $qRing1 ? (clone $qRing1)->count() : 0;
+        $ring2Count = $qRing2 ? (clone $qRing2)->count() : 0;
+        $renewalCount = count($renewalList);
+
+        // Unified Tab 4: Same-institution conflicts (duplicates + radius cross-zone) involving this campus
+        $conflictList = [];
+        if (! in_array($targetInstitution, ['EXCLUDED', 'OTHER'], true)) {
+            $dupGroups = [];
+            $sameInstReports = [];
+            foreach ($scopedPeriodReports as $rep) {
+                $cid = (int) ($rep['campus_id'] ?? 0);
+                if (($campusInstById[$cid] ?? 'OTHER') !== $targetInstitution || ! isset($campusMeta[$cid])) {
+                    continue;
+                }
+                $sameInstReports[] = $rep;
+                $npsn = trim((string) ($rep['npsn'] ?? ''));
+                $natRow = $npsn !== '' ? ($nationalByNpsn[$npsn] ?? null) : null;
+                $rawCity = trim((string) (($rep['city'] ?? '') ?: ($natRow['city'] ?? '')));
+                $cityKey = \App\Libraries\SchoolMapGeoService::normalizeCityKey($rawCity);
+                $schoolKey = $npsn !== ''
+                    ? ('npsn:' . $npsn)
+                    : ('name:' . strtolower(trim((string) ($rep['school_name'] ?? ''))) . '|' . $cityKey);
+                $gKey = $rep['_resolved_period'] . '|' . $schoolKey;
+                $dupGroups[$gKey]['rows'][] = $rep;
+                $dupGroups[$gKey]['meta'] ??= [
+                    'npsn' => $npsn,
+                    'school_name' => (string) ($rep['school_name'] ?? '-'),
+                    'school_type' => (string) ($rep['school_type'] ?? 'SMA'),
+                    'school_status' => (string) ($rep['school_status'] ?? 'Negeri'),
+                    'pmb_period' => $rep['_resolved_period'],
+                    'nat_row' => $natRow,
+                ];
+            }
+
+            $duplicateReportIds = [];
+            foreach ($dupGroups as $grp) {
+                $claimsByCampus = [];
+                $exactGeoRow = null;
+                foreach ($grp['rows'] as $r) {
+                    $cid = (int) ($r['campus_id'] ?? 0);
+                    if (! isset($campusMeta[$cid])) {
+                        continue;
+                    }
+                    if ($exactGeoRow === null && is_numeric($r['latitude'] ?? null) && is_numeric($r['longitude'] ?? null)) {
+                        $exactGeoRow = $r;
+                    }
+                    if (! isset($claimsByCampus[$cid])) {
+                        $claimsByCampus[$cid] = $r;
+                    } else {
+                        $curBjs = ($claimsByCampus[$cid]['bjs_status'] ?? '') === 'Aktif' ? 1 : 0;
+                        $newBjs = ($r['bjs_status'] ?? '') === 'Aktif' ? 1 : 0;
+                        if ($newBjs > $curBjs || (int) ($r['pmb_count'] ?? 0) > (int) ($claimsByCampus[$cid]['pmb_count'] ?? 0)) {
+                            $claimsByCampus[$cid] = $r;
+                        }
+                    }
+                }
+                if (count($claimsByCampus) < 2 || ! isset($claimsByCampus[$requestedCampusId])) {
+                    continue;
+                }
+                foreach ($grp['rows'] as $r) {
+                    $duplicateReportIds[(int) ($r['id'] ?? 0)] = true;
+                }
+
+                $gMeta = $grp['meta'];
+                if ($typeFilter !== '' && in_array($typeFilter, ['SMA', 'SMK', 'MA'], true) && strtoupper(trim($gMeta['school_type'])) !== $typeFilter) {
+                    continue;
+                }
+
+                $geoRow = $exactGeoRow ?? reset($claimsByCampus);
+                $gCid = (int) ($geoRow['campus_id'] ?? 0);
+                $gCInfo = $campusMeta[$gCid] ?? null;
+                $gCoord = ($gCInfo && $gCInfo['lat'] !== null && $gCInfo['lng'] !== null)
+                    ? ['lat' => $gCInfo['lat'], 'lng' => $gCInfo['lng'], 'city' => $gCInfo['city']]
+                    : null;
+                $geo = \App\Libraries\SchoolMapGeoService::resolveSchoolPoint($geoRow, $gMeta['nat_row'], $gCoord);
+                $cityKey = \App\Libraries\SchoolMapGeoService::normalizeCityKey($geo['resolved_city']);
+                $distKey = \App\Libraries\SchoolMapGeoService::normalizeDistrictKey($geo['district']);
+
+                if ($searchQ !== '') {
+                    $cHay = implode(' ', array_map(static fn (int $id): string => $campusMeta[$id]['name'] ?? '', array_keys($claimsByCampus)));
+                    $hay = strtolower($gMeta['school_name'] . ' ' . $gMeta['npsn'] . ' ' . $geo['resolved_city'] . ' ' . $geo['district'] . ' ' . $cHay);
+                    if (! str_contains($hay, strtolower($searchQ))) {
+                        continue;
+                    }
+                }
+
+                $claims = [];
+                foreach ($claimsByCampus as $cid => $row) {
+                    $cInfo = $campusMeta[$cid];
+                    $distKm = ($cInfo['lat'] !== null && $cInfo['lng'] !== null)
+                        ? \App\Libraries\SchoolMapGeoService::haversineKm($geo['lat'], $geo['lng'], $cInfo['lat'], $cInfo['lng'])
+                        : null;
+                    $inRing1 = $distKey !== '' && $cityKey !== '' && isset($cInfo['city_keys'][$cityKey]) && isset($cInfo['district_keys'][$distKey]);
+                    $claims[] = [
+                        'report_id' => (int) ($row['id'] ?? 0),
+                        'campus_id' => $cid,
+                        'campus_name' => $cInfo['name'],
+                        'campus_lat' => $cInfo['lat'],
+                        'campus_lng' => $cInfo['lng'],
+                        'distance_km' => $distKm,
+                        'within_radius' => $distKm !== null && $distKm <= $radiusKm,
+                        'in_ring1' => $inRing1,
+                        'bjs_status' => (string) ($row['bjs_status'] ?? 'Belum Aktif'),
+                        'pmb_count' => (int) ($row['pmb_count'] ?? 0),
+                        'hist_pmb_2026' => ($gMeta['npsn'] !== '') ? (int) ($histByNpsnCampus[$gMeta['npsn']][$cid] ?? 0) : 0,
+                        'edit_url' => site_url('one-campus/schools/' . $row['id'] . '/edit'),
+                        'geocode_url' => site_url('one-campus/schools/' . $row['id'] . '/coordinates'),
+                    ];
+                }
+
+                usort($claims, static function (array $a, array $b): int {
+                    if ($a['in_ring1'] !== $b['in_ring1']) {
+                        return $b['in_ring1'] <=> $a['in_ring1'];
+                    }
+                    if ($a['within_radius'] !== $b['within_radius']) {
+                        return $b['within_radius'] <=> $a['within_radius'];
+                    }
+                    $dA = $a['distance_km'] ?? 999999.0;
+                    $dB = $b['distance_km'] ?? 999999.0;
+                    if (abs($dA - $dB) >= 0.25) {
+                        return $dA <=> $dB;
+                    }
+                    $bjsA = $a['bjs_status'] === 'Aktif' ? 1 : 0;
+                    $bjsB = $b['bjs_status'] === 'Aktif' ? 1 : 0;
+                    if ($bjsA !== $bjsB) {
+                        return $bjsB <=> $bjsA;
+                    }
+                    return $b['pmb_count'] <=> $a['pmb_count'];
+                });
+
+                $best = $claims[0];
+                $reasonParts = [];
+                if ($best['in_ring1']) {
+                    $reasonParts[] = 'Zona Ring 1';
+                }
+                if ($best['distance_km'] !== null) {
+                    $reasonParts[] = $best['distance_km'] . ' km' . ($best['within_radius'] ? ' (dlm radius)' : '');
+                }
+                if ($best['bjs_status'] === 'Aktif') {
+                    $reasonParts[] = 'MoU Aktif';
+                }
+                if ($best['pmb_count'] > 0) {
+                    $reasonParts[] = $best['pmb_count'] . ' Mhs';
+                }
+
+                $conflictList[] = [
+                    'conflict_type' => 'duplicate',
+                    'conflict_label' => 'Klaim Ganda NPSN',
+                    'npsn' => $gMeta['npsn'],
+                    'name' => $gMeta['school_name'],
+                    'school_type' => $gMeta['school_type'],
+                    'school_status' => $gMeta['school_status'],
+                    'city' => $geo['resolved_city'] !== '' ? $geo['resolved_city'] : '-',
+                    'district' => $geo['district'] !== '' ? $geo['district'] : '-',
+                    'lat' => $geo['lat'],
+                    'lng' => $geo['lng'],
+                    'geo_precision' => $geo['precision'],
+                    'geocode_url' => $claims[0]['geocode_url'],
+                    'recommended_campus_id' => $best['campus_id'],
+                    'recommended_campus_name' => $best['campus_name'],
+                    'recommendation_reason' => implode(' • ', $reasonParts) ?: 'Klaim terawal/terlengkap',
+                    'hist_pmb_2026_inst' => ($gMeta['npsn'] !== '') ? (int) ($histByNpsnInst[$gMeta['npsn']] ?? 0) : 0,
+                    'claims' => $claims,
+                    '_sort' => 0,
+                ];
+            }
+
+            // Cross-zone / out-of-radius conflicts involving this campus (either outgoing out-of-radius OR incoming into our radius)
+            $thisMeta = $campusMeta[$requestedCampusId] ?? null;
+            foreach ($sameInstReports as $rep) {
+                $repId = (int) ($rep['id'] ?? 0);
+                if (isset($duplicateReportIds[$repId])) {
+                    continue;
+                }
+                $repCid = (int) ($rep['campus_id'] ?? 0);
+                $claimMeta = $campusMeta[$repCid] ?? null;
+                if (! $claimMeta || ! $thisMeta) {
+                    continue;
+                }
+                $rowType = strtoupper(trim((string) ($rep['school_type'] ?? '')));
+                if ($typeFilter !== '' && in_array($typeFilter, ['SMA', 'SMK', 'MA'], true) && $rowType !== $typeFilter) {
+                    continue;
+                }
+
+                $npsn = trim((string) ($rep['npsn'] ?? ''));
+                $natRow = $npsn !== '' ? ($nationalByNpsn[$npsn] ?? null) : null;
+                $claimCoord = ($claimMeta['lat'] !== null && $claimMeta['lng'] !== null)
+                    ? ['lat' => $claimMeta['lat'], 'lng' => $claimMeta['lng'], 'city' => $claimMeta['city']]
+                    : null;
+                $geo = \App\Libraries\SchoolMapGeoService::resolveSchoolPoint($rep, $natRow, $claimCoord);
+                $cityKey = \App\Libraries\SchoolMapGeoService::normalizeCityKey($geo['resolved_city']);
+                $distKey = \App\Libraries\SchoolMapGeoService::normalizeDistrictKey($geo['district']);
+                $claimDist = ($claimMeta['lat'] !== null && $claimMeta['lng'] !== null)
+                    ? \App\Libraries\SchoolMapGeoService::haversineKm($geo['lat'], $geo['lng'], $claimMeta['lat'], $claimMeta['lng'])
+                    : null;
+                $hasTrustedGeo = in_array($geo['precision'], ['exact', 'district'], true);
+
+                $matchTarget = null;
+                $matchTargetDist = null;
+                $label = '';
+                $reason = '';
+
+                if ($repCid === $requestedCampusId) {
+                    if ($hasTrustedGeo && $claimDist !== null) {
+                        $bestO = null;
+                        $bestODist = null;
+                        foreach ($sameInstOtherCampuses as $otherInfo) {
+                            if ($otherInfo['lat'] === null || $otherInfo['lng'] === null) {
+                                continue;
+                            }
+                            $d = \App\Libraries\SchoolMapGeoService::haversineKm($geo['lat'], $geo['lng'], $otherInfo['lat'], $otherInfo['lng']);
+                            if ($bestODist === null || $d < $bestODist) {
+                                $bestODist = $d;
+                                $bestO = $otherInfo;
+                            }
+                        }
+                        if ($bestO !== null && $claimDist > $radiusKm && $bestODist <= $radiusKm && ($claimDist - $bestODist) >= 1.5) {
+                            $matchTarget = $bestO;
+                            $matchTargetDist = $bestODist;
+                            $label = 'Di Luar Radius Kampus';
+                            $reason = 'Jarak ke kampus ini ' . $claimDist . ' km (>' . $radiusKm . ' km), lebih dekat ke ' . $bestO['name'] . ' (' . $bestODist . ' km)';
+                        }
+                    } else {
+                        $inOwnRing1 = $distKey !== '' && $cityKey !== '' && isset($claimMeta['city_keys'][$cityKey]) && isset($claimMeta['district_keys'][$distKey]);
+                        if (! $inOwnRing1 && $distKey !== '' && $cityKey !== '') {
+                            foreach ($sameInstOtherCampuses as $otherInfo) {
+                                if (isset($otherInfo['city_keys'][$cityKey]) && isset($otherInfo['district_keys'][$distKey])) {
+                                    $matchTarget = $otherInfo;
+                                    $matchTargetDist = ($otherInfo['lat'] !== null && $otherInfo['lng'] !== null)
+                                        ? \App\Libraries\SchoolMapGeoService::haversineKm($geo['lat'], $geo['lng'], $otherInfo['lat'], $otherInfo['lng'])
+                                        : null;
+                                    $label = 'Lintas Zona Ring 1';
+                                    $reason = 'Masuk Ring 1 Kec. ' . $distKey . ' milik ' . $otherInfo['name'];
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    if ($hasTrustedGeo && $cLat !== null && $cLng !== null && $claimDist !== null) {
+                        $thisDist = \App\Libraries\SchoolMapGeoService::haversineKm($geo['lat'], $geo['lng'], $cLat, $cLng);
+                        if ($thisDist <= $radiusKm && $claimDist > $radiusKm && ($claimDist - $thisDist) >= 1.5) {
+                            $matchTarget = $thisMeta;
+                            $matchTargetDist = $thisDist;
+                            $label = 'Masuk Radius Kampus Ini';
+                            $reason = 'Jarak ke kampus ini ' . $thisDist . ' km (dlm radius ' . $radiusKm . ' km), saat ini diklaim ' . $claimMeta['name'] . ' (' . $claimDist . ' km)';
+                        }
+                    } elseif ($distKey !== '' && $cityKey !== '' && isset($thisMeta['city_keys'][$cityKey]) && isset($thisMeta['district_keys'][$distKey]) && ! (isset($claimMeta['city_keys'][$cityKey]) && isset($claimMeta['district_keys'][$distKey]))) {
+                        $matchTarget = $thisMeta;
+                        $matchTargetDist = ($cLat !== null && $cLng !== null)
+                            ? \App\Libraries\SchoolMapGeoService::haversineKm($geo['lat'], $geo['lng'], $cLat, $cLng)
+                            : null;
+                        $label = 'Masuk Ring 1 Kampus Ini';
+                        $reason = 'Berada di Ring 1 Kec. ' . $distKey . ' kampus ini, saat ini diklaim ' . $claimMeta['name'];
+                    }
+                }
+
+                if ($matchTarget === null) {
+                    continue;
+                }
+
+                if ($searchQ !== '') {
+                    $hay = strtolower(($rep['school_name'] ?? '') . ' ' . $npsn . ' ' . $geo['resolved_city'] . ' ' . $geo['district'] . ' ' . $claimMeta['name'] . ' ' . $matchTarget['name']);
+                    if (! str_contains($hay, strtolower($searchQ))) {
+                        continue;
+                    }
+                }
+
+                $conflictList[] = [
+                    'conflict_type' => 'cross_zone',
+                    'conflict_label' => $label,
+                    'report_id' => $repId,
+                    'npsn' => $npsn,
+                    'name' => (string) ($rep['school_name'] ?? '-'),
+                    'school_type' => (string) ($rep['school_type'] ?? 'SMA'),
+                    'school_status' => (string) ($rep['school_status'] ?? 'Negeri'),
+                    'city' => $geo['resolved_city'] !== '' ? $geo['resolved_city'] : '-',
+                    'district' => $geo['district'] !== '' ? $geo['district'] : '-',
+                    'lat' => $geo['lat'],
+                    'lng' => $geo['lng'],
+                    'geo_precision' => $geo['precision'],
+                    'edit_url' => site_url('one-campus/schools/' . $repId . '/edit'),
+                    'geocode_url' => site_url('one-campus/schools/' . $repId . '/coordinates'),
+                    'claiming_campus' => [
+                        'id' => $claimMeta['id'],
+                        'name' => $claimMeta['name'],
+                        'lat' => $claimMeta['lat'],
+                        'lng' => $claimMeta['lng'],
+                        'distance_km' => $claimDist,
+                        'bjs_status' => (string) ($rep['bjs_status'] ?? 'Belum Aktif'),
+                        'pmb_count' => (int) ($rep['pmb_count'] ?? 0),
+                        'hist_pmb_2026' => ($npsn !== '') ? (int) ($histByNpsnCampus[$npsn][$claimMeta['id']] ?? 0) : 0,
+                    ],
+                    'closer_campus' => [
+                        'id' => $matchTarget['id'],
+                        'name' => $matchTarget['name'],
+                        'lat' => $matchTarget['lat'],
+                        'lng' => $matchTarget['lng'],
+                        'distance_km' => $matchTargetDist,
+                        'hist_pmb_2026' => ($npsn !== '') ? (int) ($histByNpsnCampus[$npsn][$matchTarget['id']] ?? 0) : 0,
+                    ],
+                    'hist_pmb_2026_inst' => ($npsn !== '') ? (int) ($histByNpsnInst[$npsn] ?? 0) : 0,
+                    'recommendation_reason' => $reason,
+                    '_sort' => $repCid === $requestedCampusId ? 1 : 2,
+                ];
+            }
+
+            usort($conflictList, static fn (array $a, array $b): int => $a['_sort'] <=> $b['_sort']);
+        }
+        $conflictsCount = count($conflictList);
+
+        $page = max(1, (int) ($this->request->getGet('page') ?? 1));
+        $perPage = (int) ($this->request->getGet('per_page') ?? 15);
+        if (! in_array($perPage, [10, 15, 25, 50], true)) {
+            $perPage = 15;
+        }
+
+        $totalItemsForTier = match ($tier) {
+            'renewal' => $renewalCount,
+            'ring1' => $ring1Count,
+            'conflicts' => $conflictsCount,
+            default => $ring2Count,
+        };
+        $totalPages = max(1, (int) ceil($totalItemsForTier / $perPage));
+        $page = min($page, $totalPages);
+        $offset = ($page - 1) * $perPage;
+
+        $items = [];
+        if ($tier === 'renewal') {
+            $items = array_slice($renewalList, $offset, $perPage);
+        } elseif ($tier === 'conflicts') {
+            $items = array_slice($conflictList, $offset, $perPage);
+        } else {
+            $activeQuery = $tier === 'ring1' ? $qRing1 : $qRing2;
+            if ($activeQuery !== null) {
+                $rows = [];
+                if ($sortBy === 'hist_pmb') {
+                    $lightQuery = clone $activeQuery;
+                    if ($hasCampusCoords) {
+                        $lightRows = $lightQuery
+                            ->selectRaw("id, npsn, name, IF(latitude IS NOT NULL AND longitude IS NOT NULL, {$haversineSql}, NULL) AS distance_km", [$cLat, $cLng, $cLat])
+                            ->get();
+                    } else {
+                        $lightRows = $lightQuery->select('id', 'npsn', 'name')->get();
+                    }
+
+                    $ranked = [];
+                    foreach ($lightRows as $lr) {
+                        $lNpsn = trim((string) ($lr->npsn ?? ''));
+                        $ranked[] = [
+                            'id' => (int) $lr->id,
+                            'name' => (string) ($lr->name ?? ''),
+                            'hist_campus' => $lNpsn !== '' ? (int) ($histByNpsnCampus[$lNpsn][$requestedCampusId] ?? 0) : 0,
+                            'hist_inst' => $lNpsn !== '' ? (int) ($histByNpsnInst[$lNpsn] ?? 0) : 0,
+                            'distance_km' => is_numeric($lr->distance_km ?? null) ? round((float) $lr->distance_km, 2) : null,
+                        ];
+                    }
+
+                    usort($ranked, static function (array $a, array $b): int {
+                        if ($b['hist_campus'] !== $a['hist_campus']) {
+                            return $b['hist_campus'] <=> $a['hist_campus'];
+                        }
+                        if ($b['hist_inst'] !== $a['hist_inst']) {
+                            return $b['hist_inst'] <=> $a['hist_inst'];
+                        }
+                        $dA = $a['distance_km'] ?? 999999.0;
+                        $dB = $b['distance_km'] ?? 999999.0;
+                        if (abs($dA - $dB) >= 0.01) {
+                            return $dA <=> $dB;
+                        }
+                        return strcasecmp($a['name'], $b['name']);
+                    });
+
+                    $sliced = array_slice($ranked, $offset, $perPage);
+                    $slicedIds = array_column($sliced, 'id');
+                    if ($slicedIds !== []) {
+                        $fullRowsById = [];
+                        foreach (\Illuminate\Support\Facades\DB::table('national_schools')->whereIn('id', $slicedIds)->get() as $fr) {
+                            $fullRowsById[(int) $fr->id] = $fr;
+                        }
+                        foreach ($sliced as $sr) {
+                            if (isset($fullRowsById[$sr['id']])) {
+                                $fullRow = $fullRowsById[$sr['id']];
+                                $fullRow->distance_km = $sr['distance_km'];
+                                $rows[] = $fullRow;
+                            }
+                        }
+                    }
+                } elseif ($hasCampusCoords) {
+                    $rows = $activeQuery
+                        ->selectRaw("national_schools.*, IF(latitude IS NOT NULL AND longitude IS NOT NULL, {$haversineSql}, NULL) AS distance_km", [$cLat, $cLng, $cLat])
+                        ->orderByRaw('CASE WHEN latitude IS NULL THEN 1 ELSE 0 END ASC, distance_km ASC, name ASC')
+                        ->offset($offset)
+                        ->limit($perPage)
+                        ->get();
+                } else {
+                    $rows = $activeQuery->orderBy('name', 'ASC')->offset($offset)->limit($perPage)->get();
+                }
+
+                foreach ($rows as $row) {
+                    $rNpsn = trim((string) ($row->npsn ?? ''));
+                    $sLat = is_numeric($row->latitude ?? null) ? (float) $row->latitude : null;
+                    $sLng = is_numeric($row->longitude ?? null) ? (float) $row->longitude : null;
+                    $distKm = is_numeric($row->distance_km ?? null) ? round((float) $row->distance_km, 2) : null;
+                    $geoPrec = $sLat !== null ? (trim((string) ($row->geo_precision ?? '')) === 'exact' ? 'exact' : 'district') : 'none';
+                    [$nName, $nDist, $nLat, $nLng, $closerToOther] = $nearestOtherCampusFn($sLat, $sLng, $distKm);
+
+                    $items[] = [
+                        'npsn' => $rNpsn,
+                        'name' => (string) ($row->name ?? '-'),
+                        'school_type' => (string) ($row->school_type ?? '-'),
+                        'school_status' => (string) ($row->school_status ?? '-'),
+                        'city' => (string) ($row->city ?? ''),
+                        'district' => (string) ($row->district ?? '-'),
+                        'address' => (string) ($row->address ?? '-'),
+                        'lat' => $sLat,
+                        'lng' => $sLng,
+                        'geo_precision' => $geoPrec,
+                        'distance_km' => $distKm,
+                        'within_radius' => $distKm !== null ? ($distKm <= $radiusKm) : ($tier === 'ring1'),
+                        'nearest_other_campus_name' => $nName,
+                        'nearest_other_distance_km' => $nDist,
+                        'nearest_other_campus_lat' => $nLat,
+                        'nearest_other_campus_lng' => $nLng,
+                        'closer_to_other_same_inst' => $closerToOther,
+                        'hist_pmb_2026_campus' => $rNpsn !== '' ? (int) ($histByNpsnCampus[$rNpsn][$requestedCampusId] ?? 0) : 0,
+                        'hist_pmb_2026_inst' => $rNpsn !== '' ? (int) ($histByNpsnInst[$rNpsn] ?? 0) : 0,
+                        'badge' => $tier === 'ring1' ? ('Radius ≤ ' . $radiusKm . ' km') : 'Ring 2 Sekitar',
+                    ];
+                }
+            }
+        }
+
+        return $this->response->setJSON([
+            'status' => 'success',
+            'radius_km' => $radiusKm,
+            'sort' => $sortBy,
+            'campus' => [
+                'id' => (int) ($campus['id'] ?? 0),
+                'name' => (string) ($campus['name'] ?? ''),
+                'institution' => $targetInstitution,
+                'institution_label' => \App\Libraries\SchoolMapGeoService::institutionLabel($targetInstitution),
+                'address' => $profile['address'],
+                'city' => $profile['city'],
+                'lat' => $profile['lat'],
+                'lng' => $profile['lng'],
+                'coverage_cities' => $profile['coverage_cities'],
+                'coverage_districts' => $profile['coverage_districts'],
+                'partner_count' => $activeCampusPartnerCount,
+                'target_remaining' => max(0, 60 - $activeCampusPartnerCount),
+                'nearby_same_inst' => $nearbySameInstCampuses,
+                'can_edit_pin' => $this->canEditCampusPin((int) ($campus['id'] ?? 0)),
+                'update_coords_url' => site_url('one-campus/campuses/' . ((int) ($campus['id'] ?? 0)) . '/coordinates'),
+                'hist_pmb_2026_summary' => [
+                    'period' => 'PMB 2026',
+                    'campus_students' => (int) ($instHist['campus_summary'][$requestedCampusId]['students'] ?? 0),
+                    'campus_schools' => (int) ($instHist['campus_summary'][$requestedCampusId]['schools'] ?? 0),
+                    'inst_students' => (int) ($instHist['inst_total_students'] ?? 0),
+                ],
+            ],
+            'counts' => [
+                'renewal' => $renewalCount,
+                'ring1' => $ring1Count,
+                'ring2' => $ring2Count,
+                'conflicts' => $conflictsCount,
+            ],
+            'pagination' => [
+                'page' => $page,
+                'per_page' => $perPage,
+                'total_items' => $totalItemsForTier,
+                'total_pages' => $totalPages,
+                'from' => $totalItemsForTier === 0 ? 0 : ($offset + 1),
+                'to' => min($offset + count($items), $totalItemsForTier),
+            ],
+            'tier' => $tier,
+            'items' => $items,
+        ]);
+    }
+
+    public function oneCampusSchoolConflicts()
+    {
+        OneCampusSchoolReportModel::ensureGeoColumnsOnce();
+        CampusModel::ensureLocationColumnsOnce();
+        CampusModel::seedDefaultCampusLocationsOnce();
+
+        $defaultPmbPeriod = \App\Models\SystemSettingModel::getSetting('one_campus_default_pmb_period', 'Agustus 2026 - September 2027');
+        $selectedPmbPeriod = trim((string) ($this->request->getGet('pmb_period') ?? ''));
+        if ($selectedPmbPeriod === '') {
+            $selectedPmbPeriod = $defaultPmbPeriod;
+        }
+
+        $campusScope = $this->currentOneCampusScope();
+        $filterCampusId = (int) ($this->request->getGet('campus_id') ?? 0);
+        if ($campusScope !== null && $campusScope > 0) {
+            $filterCampusId = $campusScope;
+        }
+
+        $institutionFilter = strtoupper(trim((string) ($this->request->getGet('institution') ?? '')));
+        if (! in_array($institutionFilter, ['', 'UBSI', 'UNM', 'CYBER'], true)) {
+            $institutionFilter = '';
+        }
+
+        $radiusKm = (int) ($this->request->getGet('radius_km') ?? 10);
+        if (! in_array($radiusKm, [5, 10, 15, 20], true)) {
+            $radiusKm = 10;
+        }
+
+        $tab = strtolower(trim((string) ($this->request->getGet('tab') ?? 'duplicates')));
+        if (! in_array($tab, ['duplicates', 'cross_zone', 'radius_pairs'], true)) {
+            $tab = 'duplicates';
+        }
+
+        $searchQ = trim((string) ($this->request->getGet('q') ?? ''));
+        $page = max(1, (int) ($this->request->getGet('page') ?? 1));
+        $perPage = (int) ($this->request->getGet('per_page') ?? 15);
+        if (! in_array($perPage, [10, 15, 25, 50], true)) {
+            $perPage = 15;
+        }
+
+        $allCampuses = (new CampusModel())->orderBy('name', 'ASC')->findAll();
+        $campusMeta = [];
+        foreach ($allCampuses as $cRow) {
+            $cid = (int) ($cRow['id'] ?? 0);
+            $cName = (string) ($cRow['name'] ?? '');
+            $instCode = \App\Libraries\SchoolMapGeoService::resolveInstitution($cName);
+            if ($cid <= 0 || in_array($instCode, ['EXCLUDED', 'OTHER'], true)) {
+                continue;
+            }
+            $profile = \App\Libraries\SchoolMapGeoService::resolveCampusProfile($cRow);
+
+            $cityKeys = [];
+            foreach (array_filter(array_map('trim', explode(',', (string) $profile['coverage_cities']))) as $covCity) {
+                $ck = \App\Libraries\SchoolMapGeoService::normalizeCityKey($covCity);
+                if ($ck !== '') {
+                    $cityKeys[$ck] = true;
+                }
+            }
+            if ($cityKeys === [] && $profile['city'] !== '') {
+                $ck = \App\Libraries\SchoolMapGeoService::normalizeCityKey($profile['city']);
+                if ($ck !== '') {
+                    $cityKeys[$ck] = true;
+                }
+            }
+
+            $districtKeys = [];
+            foreach (array_filter(array_map('trim', explode(',', (string) $profile['coverage_districts']))) as $covDist) {
+                $dk = \App\Libraries\SchoolMapGeoService::normalizeDistrictKey($covDist);
+                if ($dk !== '') {
+                    $districtKeys[$dk] = true;
+                }
+            }
+
+            $campusMeta[$cid] = [
+                'id' => $cid,
+                'name' => $cName,
+                'institution' => $instCode,
+                'institution_label' => \App\Libraries\SchoolMapGeoService::institutionLabel($instCode),
+                'city' => $profile['city'],
+                'address' => $profile['address'],
+                'lat' => $profile['lat'],
+                'lng' => $profile['lng'],
+                'city_keys' => $cityKeys,
+                'district_keys' => $districtKeys,
+            ];
+        }
+
+        $allReports = (new OneCampusSchoolReportModel())->withCampus()->orderBy('created_at', 'DESC')->findAll();
+        $scopedReports = [];
+        $npsns = [];
+        $campusReportCount = [];
+
+        foreach ($allReports as $rep) {
+            $rowPeriod = trim((string) ($rep['pmb_period'] ?? '')) ?: $defaultPmbPeriod;
+            if ($selectedPmbPeriod !== 'all' && $rowPeriod !== $selectedPmbPeriod) {
+                continue;
+            }
+            $rep['_resolved_period'] = $rowPeriod;
+            $scopedReports[] = $rep;
+
+            $cid = (int) ($rep['campus_id'] ?? 0);
+            if ($cid > 0) {
+                $campusReportCount[$cid] = ($campusReportCount[$cid] ?? 0) + 1;
+            }
+            $n = trim((string) ($rep['npsn'] ?? ''));
+            if ($n !== '') {
+                $npsns[$n] = true;
+            }
+        }
+
+        $nationalByNpsn = [];
+        if ($npsns !== []) {
+            $natRows = (new \App\Models\NationalSchoolModel())
+                ->whereIn('npsn', array_keys($npsns))
+                ->findAll();
+            foreach ($natRows as $nat) {
+                $nationalByNpsn[trim((string) ($nat['npsn'] ?? ''))] = $nat;
+            }
+        }
+
+        $makePairKey = static fn (int $a, int $b): string => $a < $b ? ($a . '-' . $b) : ($b . '-' . $a);
+        $pairDuplicateCount = [];
+        $pairCrossZoneCount = [];
+
+        // 1. Duplicate same-institution school claims within same PMB period
+        $dupGroups = [];
+        foreach ($scopedReports as $rep) {
+            $cid = (int) ($rep['campus_id'] ?? 0);
+            $cInfo = $campusMeta[$cid] ?? null;
+            if (! $cInfo) {
+                continue;
+            }
+            $npsn = trim((string) ($rep['npsn'] ?? ''));
+            $natRow = $npsn !== '' ? ($nationalByNpsn[$npsn] ?? null) : null;
+            $rawCity = trim((string) (($rep['city'] ?? '') ?: ($natRow['city'] ?? '')));
+            $cityKey = \App\Libraries\SchoolMapGeoService::normalizeCityKey($rawCity);
+            $schoolKey = $npsn !== ''
+                ? ('npsn:' . $npsn)
+                : ('name:' . strtolower(trim((string) ($rep['school_name'] ?? ''))) . '|' . $cityKey);
+            $gKey = $cInfo['institution'] . '|' . $rep['_resolved_period'] . '|' . $schoolKey;
+
+            $dupGroups[$gKey]['meta'] ??= [
+                'institution' => $cInfo['institution'],
+                'institution_label' => $cInfo['institution_label'],
+                'pmb_period' => $rep['_resolved_period'],
+                'npsn' => $npsn,
+                'school_name' => (string) ($rep['school_name'] ?? '-'),
+                'school_type' => (string) ($rep['school_type'] ?? 'SMA'),
+                'school_status' => (string) ($rep['school_status'] ?? 'Negeri'),
+                'nat_row' => $natRow,
+            ];
+            $dupGroups[$gKey]['rows'][] = $rep;
+        }
+
+        $duplicates = [];
+        foreach ($dupGroups as $grp) {
+            $claimsByCampus = [];
+            $exactGeoRow = null;
+            foreach ($grp['rows'] as $row) {
+                $cid = (int) ($row['campus_id'] ?? 0);
+                if (! isset($campusMeta[$cid])) {
+                    continue;
+                }
+                if ($exactGeoRow === null && is_numeric($row['latitude'] ?? null) && is_numeric($row['longitude'] ?? null)) {
+                    $exactGeoRow = $row;
+                }
+                if (! isset($claimsByCampus[$cid])) {
+                    $claimsByCampus[$cid] = $row;
+                } else {
+                    $curBjs = ($claimsByCampus[$cid]['bjs_status'] ?? '') === 'Aktif' ? 1 : 0;
+                    $newBjs = ($row['bjs_status'] ?? '') === 'Aktif' ? 1 : 0;
+                    if ($newBjs > $curBjs || (int) ($row['pmb_count'] ?? 0) > (int) ($claimsByCampus[$cid]['pmb_count'] ?? 0)) {
+                        $claimsByCampus[$cid] = $row;
+                    }
+                }
+            }
+
+            if (count($claimsByCampus) < 2) {
+                continue;
+            }
+
+            $campusIdsInGroup = array_keys($claimsByCampus);
+            for ($i = 0; $i < count($campusIdsInGroup); $i++) {
+                for ($j = $i + 1; $j < count($campusIdsInGroup); $j++) {
+                    $pk = $makePairKey($campusIdsInGroup[$i], $campusIdsInGroup[$j]);
+                    $pairDuplicateCount[$pk] = ($pairDuplicateCount[$pk] ?? 0) + 1;
+                }
+            }
+
+            $gMeta = $grp['meta'];
+            if ($institutionFilter !== '' && $gMeta['institution'] !== $institutionFilter) {
+                continue;
+            }
+            if ($filterCampusId > 0 && ! isset($claimsByCampus[$filterCampusId])) {
+                continue;
+            }
+
+            $geoSourceRow = $exactGeoRow ?? reset($claimsByCampus);
+            $firstCid = (int) ($geoSourceRow['campus_id'] ?? 0);
+            $firstC = $campusMeta[$firstCid] ?? null;
+            $firstCoord = ($firstC && $firstC['lat'] !== null && $firstC['lng'] !== null)
+                ? ['lat' => $firstC['lat'], 'lng' => $firstC['lng'], 'city' => $firstC['city']]
+                : null;
+            $geo = \App\Libraries\SchoolMapGeoService::resolveSchoolPoint($geoSourceRow, $gMeta['nat_row'], $firstCoord);
+            $cityKey = \App\Libraries\SchoolMapGeoService::normalizeCityKey($geo['resolved_city']);
+            $distKey = \App\Libraries\SchoolMapGeoService::normalizeDistrictKey($geo['district']);
+
+            if ($searchQ !== '') {
+                $campusNamesHay = implode(' ', array_map(static fn (int $id): string => $campusMeta[$id]['name'] ?? '', $campusIdsInGroup));
+                $hay = strtolower($gMeta['school_name'] . ' ' . $gMeta['npsn'] . ' ' . $geo['resolved_city'] . ' ' . $geo['district'] . ' ' . $campusNamesHay);
+                if (! str_contains($hay, strtolower($searchQ))) {
+                    continue;
+                }
+            }
+
+            $claims = [];
+            foreach ($claimsByCampus as $cid => $row) {
+                $cInfo = $campusMeta[$cid];
+                $distKm = ($cInfo['lat'] !== null && $cInfo['lng'] !== null)
+                    ? \App\Libraries\SchoolMapGeoService::haversineKm($geo['lat'], $geo['lng'], $cInfo['lat'], $cInfo['lng'])
+                    : null;
+                $withinRadius = $distKm !== null && $distKm <= $radiusKm;
+                $inRing1 = $distKey !== '' && $cityKey !== '' && isset($cInfo['city_keys'][$cityKey]) && isset($cInfo['district_keys'][$distKey]);
+                $inRing2 = $cityKey !== '' && isset($cInfo['city_keys'][$cityKey]);
+                $hasMou = trim((string) ($row['mou_file'] ?? '')) !== '' || trim((string) ($row['mou_drive_link'] ?? '')) !== '';
+
+                $claims[] = [
+                    'report_id' => (int) ($row['id'] ?? 0),
+                    'campus_id' => $cid,
+                    'campus_name' => $cInfo['name'],
+                    'campus_lat' => $cInfo['lat'],
+                    'campus_lng' => $cInfo['lng'],
+                    'distance_km' => $distKm,
+                    'within_radius' => $withinRadius,
+                    'in_ring1' => $inRing1,
+                    'in_ring2' => $inRing2,
+                    'bjs_status' => (string) ($row['bjs_status'] ?? 'Belum Aktif'),
+                    'has_mou' => $hasMou,
+                    'pmb_count' => (int) ($row['pmb_count'] ?? 0),
+                    'created_at' => (string) ($row['created_at'] ?? ''),
+                    'edit_url' => site_url('one-campus/schools/' . $row['id'] . '/edit'),
+                    'geocode_url' => site_url('one-campus/schools/' . $row['id'] . '/coordinates'),
+                ];
+            }
+
+            usort($claims, static function (array $a, array $b): int {
+                if ($a['in_ring1'] !== $b['in_ring1']) {
+                    return $b['in_ring1'] <=> $a['in_ring1'];
+                }
+                if ($a['within_radius'] !== $b['within_radius']) {
+                    return $b['within_radius'] <=> $a['within_radius'];
+                }
+                $dA = $a['distance_km'] ?? 999999.0;
+                $dB = $b['distance_km'] ?? 999999.0;
+                if (abs($dA - $dB) >= 0.25) {
+                    return $dA <=> $dB;
+                }
+                $bjsA = $a['bjs_status'] === 'Aktif' ? 1 : 0;
+                $bjsB = $b['bjs_status'] === 'Aktif' ? 1 : 0;
+                if ($bjsA !== $bjsB) {
+                    return $bjsB <=> $bjsA;
+                }
+                return $b['pmb_count'] <=> $a['pmb_count'];
+            });
+
+            $best = $claims[0];
+            $reasonParts = [];
+            if ($best['in_ring1']) {
+                $reasonParts[] = 'Zona Ring 1';
+            } elseif ($best['in_ring2']) {
+                $reasonParts[] = 'Wilayah kota';
+            }
+            if ($best['distance_km'] !== null) {
+                $reasonParts[] = $best['distance_km'] . ' km' . ($best['within_radius'] ? ' (dlm radius)' : '');
+            }
+            if ($best['bjs_status'] === 'Aktif') {
+                $reasonParts[] = 'MoU Aktif';
+            }
+            if ($best['pmb_count'] > 0) {
+                $reasonParts[] = $best['pmb_count'] . ' Mhs';
+            }
+
+            $duplicates[] = [
+                'institution' => $gMeta['institution'],
+                'institution_label' => $gMeta['institution_label'],
+                'pmb_period' => $gMeta['pmb_period'],
+                'npsn' => $gMeta['npsn'],
+                'school_name' => $gMeta['school_name'],
+                'school_type' => $gMeta['school_type'],
+                'school_status' => $gMeta['school_status'],
+                'city' => $geo['resolved_city'] !== '' ? $geo['resolved_city'] : '-',
+                'district' => $geo['district'] !== '' ? $geo['district'] : '-',
+                'lat' => $geo['lat'],
+                'lng' => $geo['lng'],
+                'precision' => $geo['precision'],
+                'geocode_url' => $claims[0]['geocode_url'],
+                'recommended_campus_id' => $best['campus_id'],
+                'recommended_campus_name' => $best['campus_name'],
+                'recommendation_reason' => implode(' • ', $reasonParts) ?: 'Klaim terawal/terlengkap',
+                'claims' => $claims,
+            ];
+        }
+
+        // 2. Cross-zone / out-of-radius same-institution reports
+        $crossZone = [];
+        foreach ($scopedReports as $rep) {
+            $cid = (int) ($rep['campus_id'] ?? 0);
+            $own = $campusMeta[$cid] ?? null;
+            if (! $own) {
+                continue;
+            }
+            $npsn = trim((string) ($rep['npsn'] ?? ''));
+            $natRow = $npsn !== '' ? ($nationalByNpsn[$npsn] ?? null) : null;
+            $ownCoord = ($own['lat'] !== null && $own['lng'] !== null)
+                ? ['lat' => $own['lat'], 'lng' => $own['lng'], 'city' => $own['city']]
+                : null;
+            $geo = \App\Libraries\SchoolMapGeoService::resolveSchoolPoint($rep, $natRow, $ownCoord);
+            $cityKey = \App\Libraries\SchoolMapGeoService::normalizeCityKey($geo['resolved_city']);
+            $distKey = \App\Libraries\SchoolMapGeoService::normalizeDistrictKey($geo['district']);
+            $ownDistKm = ($own['lat'] !== null && $own['lng'] !== null)
+                ? \App\Libraries\SchoolMapGeoService::haversineKm($geo['lat'], $geo['lng'], $own['lat'], $own['lng'])
+                : null;
+
+            $sameInstOthers = [];
+            foreach ($campusMeta as $otherCid => $otherInfo) {
+                if ($otherCid !== $own['id'] && $otherInfo['institution'] === $own['institution']) {
+                    $sameInstOthers[] = $otherInfo;
+                }
+            }
+            if ($sameInstOthers === []) {
+                continue;
+            }
+
+            $matchedOther = null;
+            $matchedDistKm = null;
+            $reason = '';
+
+            if ($geo['precision'] === 'exact' && $ownDistKm !== null) {
+                $bestOther = null;
+                $bestOtherDist = null;
+                foreach ($sameInstOthers as $otherInfo) {
+                    if ($otherInfo['lat'] === null || $otherInfo['lng'] === null) {
+                        continue;
+                    }
+                    $d = \App\Libraries\SchoolMapGeoService::haversineKm($geo['lat'], $geo['lng'], $otherInfo['lat'], $otherInfo['lng']);
+                    if ($bestOtherDist === null || $d < $bestOtherDist) {
+                        $bestOtherDist = $d;
+                        $bestOther = $otherInfo;
+                    }
+                }
+                if ($bestOther !== null && $ownDistKm > $radiusKm && $bestOtherDist <= $radiusKm && ($ownDistKm - $bestOtherDist) >= 1.5) {
+                    $matchedOther = $bestOther;
+                    $matchedDistKm = $bestOtherDist;
+                    $reason = 'Di luar radius ' . $radiusKm . ' km (' . $ownDistKm . ' km), masuk radius ' . $bestOther['name'] . ' (' . $bestOtherDist . ' km)';
+                }
+            } else {
+                $inOwnRing1 = $distKey !== '' && $cityKey !== '' && isset($own['city_keys'][$cityKey]) && isset($own['district_keys'][$distKey]);
+                if (! $inOwnRing1) {
+                    $ring1Candidates = [];
+                    if ($distKey !== '' && $cityKey !== '') {
+                        foreach ($sameInstOthers as $otherInfo) {
+                            if (isset($otherInfo['city_keys'][$cityKey]) && isset($otherInfo['district_keys'][$distKey])) {
+                                $d = ($otherInfo['lat'] !== null && $otherInfo['lng'] !== null)
+                                    ? \App\Libraries\SchoolMapGeoService::haversineKm($geo['lat'], $geo['lng'], $otherInfo['lat'], $otherInfo['lng'])
+                                    : 999999.0;
+                                $ring1Candidates[] = ['info' => $otherInfo, 'dist' => $d];
+                            }
+                        }
+                    }
+                    if ($ring1Candidates !== []) {
+                        usort($ring1Candidates, static fn (array $a, array $b): int => $a['dist'] <=> $b['dist']);
+                        $matchedOther = $ring1Candidates[0]['info'];
+                        $matchedDistKm = $ring1Candidates[0]['dist'] < 999999.0 ? $ring1Candidates[0]['dist'] : null;
+                        $reason = 'Masuk Ring 1 Kec. ' . ($distKey !== '' ? $distKey : $geo['district']) . ' milik ' . $matchedOther['name'];
+                    } elseif ($cityKey !== '' && ! isset($own['city_keys'][$cityKey])) {
+                        $cityCandidates = [];
+                        foreach ($sameInstOthers as $otherInfo) {
+                            if (isset($otherInfo['city_keys'][$cityKey])) {
+                                $d = ($otherInfo['lat'] !== null && $otherInfo['lng'] !== null)
+                                    ? \App\Libraries\SchoolMapGeoService::haversineKm($geo['lat'], $geo['lng'], $otherInfo['lat'], $otherInfo['lng'])
+                                    : 999999.0;
+                                $cityCandidates[] = ['info' => $otherInfo, 'dist' => $d];
+                            }
+                        }
+                        if ($cityCandidates !== []) {
+                            usort($cityCandidates, static fn (array $a, array $b): int => $a['dist'] <=> $b['dist']);
+                            $matchedOther = $cityCandidates[0]['info'];
+                            $matchedDistKm = $cityCandidates[0]['dist'] < 999999.0 ? $cityCandidates[0]['dist'] : null;
+                            $reason = 'Wilayah kota ' . ($geo['resolved_city'] ?: $cityKey) . ' milik ' . $matchedOther['name'];
+                        }
+                    }
+                }
+            }
+
+            if ($matchedOther === null) {
+                continue;
+            }
+
+            $pk = $makePairKey($own['id'], $matchedOther['id']);
+            $pairCrossZoneCount[$pk] = ($pairCrossZoneCount[$pk] ?? 0) + 1;
+
+            if ($institutionFilter !== '' && $own['institution'] !== $institutionFilter) {
+                continue;
+            }
+            if ($filterCampusId > 0 && $own['id'] !== $filterCampusId && $matchedOther['id'] !== $filterCampusId) {
+                continue;
+            }
+            if ($searchQ !== '') {
+                $hay = strtolower(($rep['school_name'] ?? '') . ' ' . $npsn . ' ' . $geo['resolved_city'] . ' ' . $geo['district'] . ' ' . $own['name'] . ' ' . $matchedOther['name']);
+                if (! str_contains($hay, strtolower($searchQ))) {
+                    continue;
+                }
+            }
+
+            $crossZone[] = [
+                'report_id' => (int) ($rep['id'] ?? 0),
+                'institution' => $own['institution'],
+                'institution_label' => $own['institution_label'],
+                'pmb_period' => $rep['_resolved_period'],
+                'npsn' => $npsn,
+                'school_name' => (string) ($rep['school_name'] ?? '-'),
+                'school_type' => (string) ($rep['school_type'] ?? 'SMA'),
+                'school_status' => (string) ($rep['school_status'] ?? 'Negeri'),
+                'city' => $geo['resolved_city'] !== '' ? $geo['resolved_city'] : '-',
+                'district' => $geo['district'] !== '' ? $geo['district'] : '-',
+                'lat' => $geo['lat'],
+                'lng' => $geo['lng'],
+                'precision' => $geo['precision'],
+                'own_campus_id' => $own['id'],
+                'own_campus_name' => $own['name'],
+                'own_campus_lat' => $own['lat'],
+                'own_campus_lng' => $own['lng'],
+                'own_distance_km' => $ownDistKm,
+                'nearest_campus_id' => $matchedOther['id'],
+                'nearest_campus_name' => $matchedOther['name'],
+                'nearest_campus_lat' => $matchedOther['lat'],
+                'nearest_campus_lng' => $matchedOther['lng'],
+                'nearest_distance_km' => $matchedDistKm,
+                'bjs_status' => (string) ($rep['bjs_status'] ?? 'Belum Aktif'),
+                'pmb_count' => (int) ($rep['pmb_count'] ?? 0),
+                'reason' => $reason,
+                'edit_url' => site_url('one-campus/schools/' . $rep['id'] . '/edit'),
+                'geocode_url' => site_url('one-campus/schools/' . $rep['id'] . '/coordinates'),
+                '_gap' => ($ownDistKm !== null && $matchedDistKm !== null) ? ($ownDistKm - $matchedDistKm) : 0.0,
+            ];
+        }
+
+        usort($crossZone, static fn (array $a, array $b): int => $b['_gap'] <=> $a['_gap']);
+
+        // 3. Same-institution campus pairs whose radius circles overlap (distance <= 2 * radius_km)
+        $radiusPairs = [];
+        $campusList = array_values($campusMeta);
+        for ($i = 0; $i < count($campusList); $i++) {
+            for ($j = $i + 1; $j < count($campusList); $j++) {
+                $a = $campusList[$i];
+                $b = $campusList[$j];
+                if ($a['institution'] !== $b['institution']) {
+                    continue;
+                }
+                if ($a['lat'] === null || $a['lng'] === null || $b['lat'] === null || $b['lng'] === null) {
+                    continue;
+                }
+                $distKm = \App\Libraries\SchoolMapGeoService::haversineKm($a['lat'], $a['lng'], $b['lat'], $b['lng']);
+                if ($distKm > ($radiusKm * 2)) {
+                    continue;
+                }
+                if ($institutionFilter !== '' && $a['institution'] !== $institutionFilter) {
+                    continue;
+                }
+                if ($filterCampusId > 0 && $a['id'] !== $filterCampusId && $b['id'] !== $filterCampusId) {
+                    continue;
+                }
+                if ($searchQ !== '') {
+                    $hay = strtolower($a['name'] . ' ' . $b['name'] . ' ' . $a['city'] . ' ' . $b['city']);
+                    if (! str_contains($hay, strtolower($searchQ))) {
+                        continue;
+                    }
+                }
+                $pk = $makePairKey($a['id'], $b['id']);
+                $radiusPairs[] = [
+                    'institution' => $a['institution'],
+                    'institution_label' => $a['institution_label'],
+                    'distance_km' => $distKm,
+                    'overlap_depth_km' => round(max(0.0, ($radiusKm * 2) - $distKm), 2),
+                    'direct_within_radius' => $distKm <= $radiusKm,
+                    'campus_a' => [
+                        'id' => $a['id'],
+                        'name' => $a['name'],
+                        'city' => $a['city'],
+                        'lat' => $a['lat'],
+                        'lng' => $a['lng'],
+                        'partner_count' => $campusReportCount[$a['id']] ?? 0,
+                    ],
+                    'campus_b' => [
+                        'id' => $b['id'],
+                        'name' => $b['name'],
+                        'city' => $b['city'],
+                        'lat' => $b['lat'],
+                        'lng' => $b['lng'],
+                        'partner_count' => $campusReportCount[$b['id']] ?? 0,
+                    ],
+                    'duplicate_conflicts' => $pairDuplicateCount[$pk] ?? 0,
+                    'cross_zone_conflicts' => $pairCrossZoneCount[$pk] ?? 0,
+                ];
+            }
+        }
+
+        usort($radiusPairs, static fn (array $a, array $b): int => $a['distance_km'] <=> $b['distance_km']);
+
+        $activeDataset = match ($tab) {
+            'cross_zone' => $crossZone,
+            'radius_pairs' => $radiusPairs,
+            default => $duplicates,
+        };
+        $totalItems = count($activeDataset);
+        $totalPages = max(1, (int) ceil($totalItems / $perPage));
+        $page = min($page, $totalPages);
+        $offset = ($page - 1) * $perPage;
+        $pagedItems = array_slice($activeDataset, $offset, $perPage);
+
+        return $this->response->setJSON([
+            'status' => 'success',
+            'radius_km' => $radiusKm,
+            'tab' => $tab,
+            'counts' => [
+                'duplicates' => count($duplicates),
+                'cross_zone' => count($crossZone),
+                'radius_pairs' => count($radiusPairs),
+            ],
+            'pagination' => [
+                'page' => $page,
+                'per_page' => $perPage,
+                'total_items' => $totalItems,
+                'total_pages' => $totalPages,
+                'from' => $totalItems === 0 ? 0 : ($offset + 1),
+                'to' => min($offset + count($pagedItems), $totalItems),
+            ],
+            'items' => $pagedItems,
+        ]);
+    }
+
+    public function saveOneCampusSchoolCoordinates(int $id)
+    {
+        OneCampusSchoolReportModel::ensureGeoColumnsOnce();
+
+        $model = new OneCampusSchoolReportModel();
+        $school = $model->find($id);
+        if (! $school || ! $this->canManageOneCampusReport($school)) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status' => 'error',
+                'message' => 'Data sekolah tidak ditemukan atau tidak memiliki izin akses.',
+            ]);
+        }
+
+        $mode = trim((string) ($this->request->getPost('mode') ?: 'geocode'));
+        $lat = null;
+        $lng = null;
+
+        if ($mode === 'manual') {
+            $rawLat = $this->request->getPost('latitude');
+            $rawLng = $this->request->getPost('longitude');
+            if (! is_numeric($rawLat) || ! is_numeric($rawLng)) {
+                return $this->response->setStatusCode(422)->setJSON([
+                    'status' => 'error',
+                    'message' => 'Koordinat latitude / longitude tidak valid.',
+                ]);
+            }
+            $lat = round((float) $rawLat, 7);
+            $lng = round((float) $rawLng, 7);
+            if ($lat < -90.0 || $lat > 90.0 || $lng < -180.0 || $lng > 180.0) {
+                return $this->response->setStatusCode(422)->setJSON([
+                    'status' => 'error',
+                    'message' => 'Koordinat di luar jangkauan.',
+                ]);
+            }
+        } else {
+            $npsn = trim((string) ($school['npsn'] ?? ''));
+            $natRow = $npsn !== '' ? (new \App\Models\NationalSchoolModel())->findByNpsn($npsn) : null;
+            $schoolName = trim((string) ($school['school_name'] ?? ''));
+            $city = trim((string) (($school['city'] ?? '') ?: ($natRow['city'] ?? '')));
+            $district = trim((string) ($natRow['district'] ?? ''));
+
+            $queries = array_values(array_unique(array_filter([
+                trim($schoolName . ' ' . $district . ' ' . $city . ' Indonesia'),
+                trim($schoolName . ' ' . $city . ' Indonesia'),
+                $district !== '' && $city !== '' ? trim($district . ' ' . $city . ' Indonesia') : '',
+            ])));
+
+            $found = null;
+            foreach ($queries as $q) {
+                $found = \App\Libraries\SchoolMapGeoService::geocodeAddressViaNominatim($q);
+                if ($found !== null) {
+                    break;
+                }
+            }
+
+            if ($found === null) {
+                return $this->response->setJSON([
+                    'status' => 'not_found',
+                    'message' => 'Koordinat detail sekolah belum ditemukan di OpenStreetMap; titik tetap menggunakan posisi wilayah.',
+                ]);
+            }
+
+            $lat = $found['lat'];
+            $lng = $found['lng'];
+        }
+
+        $model->update($id, [
+            'latitude' => $lat,
+            'longitude' => $lng,
+        ]);
+
+        return $this->response->setJSON([
+            'status' => 'success',
+            'latitude' => $lat,
+            'longitude' => $lng,
+            'precision' => 'exact',
+            'message' => 'Koordinat presisi sekolah berhasil disimpan.',
+        ]);
+    }
+
+    private function canEditCampusPin(int $campusId): bool
+    {
+        if ($campusId <= 0) {
+            return false;
+        }
+
+        $normRole = strtolower($this->normalizedRoleName((string) session('user.role')));
+        if (in_array($normRole, ['admin sistem', 'super admin', 'superadmin', 'admin'], true)) {
+            return true;
+        }
+
+        if ($normRole === 'kepala kampus') {
+            return (int) session('user.campus_id') === $campusId;
+        }
+
+        return false;
+    }
+
+    public function saveOneCampusCampusCoordinates(int $id)
+    {
+        CampusModel::ensureLocationColumnsOnce();
+
+        if (! $this->canEditCampusPin($id)) {
+            return $this->response->setJSON([
+                'status' => 'error',
+                'message' => 'Hanya Admin Sistem atau Kepala Kampus terkait yang dapat mengubah penempatan pin kampus.',
+            ], 403);
+        }
+
+        $campusModel = new CampusModel();
+        $campus = $campusModel->find($id);
+        if (! $campus) {
+            return $this->response->setJSON([
+                'status' => 'error',
+                'message' => 'Data kampus tidak ditemukan.',
+            ], 404);
+        }
+
+        $mode = trim((string) ($this->request->getPost('mode') ?: 'manual'));
+        if ($mode === 'reset_default') {
+            $default = \App\Libraries\SchoolMapGeoService::defaultCampusProfile((string) ($campus['name'] ?? ''));
+            if ($default === null) {
+                return $this->response->setJSON([
+                    'status' => 'error',
+                    'message' => 'Koordinat bawaan untuk kampus ini tidak tersedia.',
+                ], 422);
+            }
+            $lat = round((float) $default['lat'], 7);
+            $lng = round((float) $default['lng'], 7);
+        } else {
+            $rawLat = $this->request->getPost('latitude');
+            $rawLng = $this->request->getPost('longitude');
+            if (! is_numeric($rawLat) || ! is_numeric($rawLng)) {
+                return $this->response->setJSON([
+                    'status' => 'error',
+                    'message' => 'Koordinat latitude / longitude tidak valid.',
+                ], 422);
+            }
+            $lat = round((float) $rawLat, 7);
+            $lng = round((float) $rawLng, 7);
+            if ($lat < -90.0 || $lat > 90.0 || $lng < -180.0 || $lng > 180.0 || (abs($lat) < 0.0001 && abs($lng) < 0.0001)) {
+                return $this->response->setJSON([
+                    'status' => 'error',
+                    'message' => 'Koordinat di luar jangkauan.',
+                ], 422);
+            }
+        }
+
+        $campusModel->update($id, [
+            'latitude' => $lat,
+            'longitude' => $lng,
+        ]);
+
+        return $this->response->setJSON([
+            'status' => 'success',
+            'campus_id' => $id,
+            'campus_name' => (string) ($campus['name'] ?? ''),
+            'latitude' => $lat,
+            'longitude' => $lng,
+            'message' => $mode === 'reset_default'
+                ? 'Posisi pin kampus dikembalikan ke koordinat bawaan.'
+                : 'Posisi pin kampus berhasil diperbarui.',
+        ]);
+    }
+
     public function oneCampusBanners(): string
     {
         return $this->oneCampus('banner');
@@ -6513,6 +8606,36 @@ class EventSuite extends BaseController
 
         (new OneCampusSchoolReportModel())->insert($schoolData);
 
+        // Warn immediately (without blocking) if the same NPSN is already claimed by another campus in the SAME institution & PMB period
+        $conflictWarning = '';
+        if ($npsn !== '' && $campusId !== null) {
+            $submittingCampusRow = (new CampusModel())->find($campusId);
+            $submittingInst = $submittingCampusRow
+                ? \App\Libraries\SchoolMapGeoService::resolveInstitution((string) ($submittingCampusRow['name'] ?? ''))
+                : 'OTHER';
+            if (! in_array($submittingInst, ['EXCLUDED', 'OTHER'], true)) {
+                $sameNpsnRows = \Illuminate\Support\Facades\DB::table('one_campus_school_reports as r')
+                    ->join('campuses as c', 'c.id', '=', 'r.campus_id')
+                    ->where('r.npsn', $npsn)
+                    ->where('r.pmb_period', $pmbPeriod)
+                    ->where('r.campus_id', '!=', $campusId)
+                    ->select('c.name as campus_name')
+                    ->get();
+                $competingCampuses = [];
+                foreach ($sameNpsnRows as $sRow) {
+                    $cNameOther = (string) ($sRow->campus_name ?? '');
+                    if ($cNameOther !== '' && \App\Libraries\SchoolMapGeoService::resolveInstitution($cNameOther) === $submittingInst) {
+                        $competingCampuses[$cNameOther] = true;
+                    }
+                }
+                if ($competingCampuses !== []) {
+                    $conflictWarning = ' Peringatan Bentrok Sesama ' . \App\Libraries\SchoolMapGeoService::institutionLabel($submittingInst)
+                        . ': NPSN ' . $npsn . ' juga terdaftar di ' . implode(', ', array_keys($competingCampuses))
+                        . '. Silakan cek tab Data Bentrok di Peta Mitra Sekolah.';
+                }
+            }
+        }
+
         $hasMouUploaded = ($mouFile !== null || $mouDriveLink !== '');
         if ($hasMouUploaded) {
             // Ambil info penginput dan kampus — notifikasi & email HANYA dikirim saat upload dokumen MoU
@@ -6536,7 +8659,7 @@ class EventSuite extends BaseController
         }
 
         return redirect()->to(site_url('one-campus/schools?pmb_period=' . urlencode($pmbPeriod)))
-            ->with('success', 'Data sekolah penerima BJS berhasil disimpan ke tahun PMB ' . $pmbPeriod . '.' . $driveNotice);
+            ->with('success', 'Data sekolah penerima BJS berhasil disimpan ke tahun PMB ' . $pmbPeriod . '.' . $driveNotice . $conflictWarning);
     }
 
     private function sanitizeOneCampusReturnUrl(?string $raw): ?string
@@ -8531,6 +10654,9 @@ class EventSuite extends BaseController
 
     public function masterData(): string
     {
+        CampusModel::ensureLocationColumnsOnce();
+        CampusModel::seedDefaultCampusLocationsOnce();
+
         return $this->render('pages/master_data', [
             'title' => 'Master Data',
             'active' => 'master-data',
@@ -8539,25 +10665,91 @@ class EventSuite extends BaseController
         ]);
     }
 
+    public function seedCampusLocations()
+    {
+        CampusModel::ensureLocationColumnsOnce();
+        $updated = CampusModel::seedDefaultCampusLocationsOnce(true);
+
+        return redirect()->to(site_url('master-data'))->with(
+            'success',
+            $updated > 0
+                ? "Berhasil mengisi alamat lengkap, koordinat & zona wilayah untuk {$updated} kampus."
+                : 'Seluruh data alamat & zona kampus sudah lengkap terisi.'
+        );
+    }
+
+    private function extractCampusLocationPayload(string $campusName, bool $fillMissingDefaults = false): array
+    {
+        $address = trim((string) $this->request->getPost('address'));
+        $city = trim((string) $this->request->getPost('city'));
+        $coverageCities = trim((string) $this->request->getPost('coverage_cities'));
+        $coverageDistricts = trim((string) $this->request->getPost('coverage_districts'));
+        $rawLat = trim((string) $this->request->getPost('latitude'));
+        $rawLng = trim((string) $this->request->getPost('longitude'));
+
+        $lat = is_numeric($rawLat) ? round((float) $rawLat, 7) : null;
+        $lng = is_numeric($rawLng) ? round((float) $rawLng, 7) : null;
+        if ($lat !== null && ($lat < -90.0 || $lat > 90.0)) {
+            $lat = null;
+        }
+        if ($lng !== null && ($lng < -180.0 || $lng > 180.0)) {
+            $lng = null;
+        }
+
+        if ($fillMissingDefaults) {
+            $default = \App\Libraries\SchoolMapGeoService::defaultCampusProfile($campusName);
+            if ($default !== null) {
+                if ($address === '') {
+                    $address = $default['address'];
+                }
+                if ($city === '') {
+                    $city = $default['city'];
+                }
+                if ($lat === null || $lng === null) {
+                    $lat = $default['lat'];
+                    $lng = $default['lng'];
+                }
+                if ($coverageCities === '') {
+                    $coverageCities = $default['coverage_cities'];
+                }
+                if ($coverageDistricts === '') {
+                    $coverageDistricts = $default['coverage_districts'];
+                }
+            }
+        }
+
+        return [
+            'address' => $address !== '' ? $address : null,
+            'city' => $city !== '' ? strtoupper($city) : null,
+            'latitude' => $lat,
+            'longitude' => $lng,
+            'coverage_cities' => $coverageCities !== '' ? strtoupper($coverageCities) : null,
+            'coverage_districts' => $coverageDistricts !== '' ? strtoupper($coverageDistricts) : null,
+        ];
+    }
+
     public function storeCampus()
     {
+        CampusModel::ensureLocationColumnsOnce();
+
         $name = $this->normalizedCampusName((string) $this->request->getPost('name'));
         if ($name === '') {
             return redirect()->back()->withInput()->with('error', 'Nama kampus wajib diisi.');
         }
 
+        $locationPayload = $this->extractCampusLocationPayload($name, true);
         $campusModel = new CampusModel();
         $existing = $campusModel->withDeleted()->where('name', $name)->first();
         if ($existing && ! empty($existing['deleted_at'])) {
             db_connect()
                 ->table('campuses')
                 ->where('id', $existing['id'])
-                ->update([
+                ->update(array_merge([
                     'name' => $name,
                     'created_by' => (int) session('user.id'),
                     'deleted_at' => null,
                     'updated_at' => date('Y-m-d H:i:s'),
-                ]);
+                ], $locationPayload));
 
             return redirect()->to(site_url('master-data'))->with('success', 'Kampus berhasil diaktifkan kembali.');
         }
@@ -8566,10 +10758,10 @@ class EventSuite extends BaseController
             return redirect()->back()->withInput()->with('error', 'Nama kampus sudah terdaftar.');
         }
 
-        $ok = $campusModel->insert([
+        $ok = $campusModel->insert(array_merge([
             'name' => $name,
             'created_by' => (int) session('user.id'),
-        ]);
+        ], $locationPayload));
 
         if (! $ok) {
             return redirect()->back()->withInput()->with('error', implode(' ', $campusModel->errors()));
@@ -8580,6 +10772,8 @@ class EventSuite extends BaseController
 
     public function updateCampus(int $id)
     {
+        CampusModel::ensureLocationColumnsOnce();
+
         $campusModel = new CampusModel();
         $campus = $campusModel->withDeleted()->find($id);
         if (! $campus) {
@@ -8596,9 +10790,14 @@ class EventSuite extends BaseController
             return redirect()->to(site_url('master-data'))->with('error', 'Nama kampus sudah dipakai.');
         }
 
-        $campusModel->update($id, ['name' => $name]);
+        $payload = ['name' => $name];
+        if ($this->request->getPost('address') !== null || $this->request->getPost('city') !== null || $this->request->getPost('coverage_cities') !== null) {
+            $payload = array_merge($payload, $this->extractCampusLocationPayload($name, false));
+        }
 
-        return redirect()->to(site_url('master-data'))->with('success', 'Nama kampus berhasil diperbarui.');
+        $campusModel->update($id, $payload);
+
+        return redirect()->to(site_url('master-data'))->with('success', 'Data kampus berhasil diperbarui.');
     }
 
     public function deleteCampus(int $id)

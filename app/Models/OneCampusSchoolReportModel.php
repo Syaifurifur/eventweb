@@ -35,6 +35,8 @@ class OneCampusSchoolReportModel extends Model
         'mou_file',
         'mou_drive_link',
         'mou_uploaded_at',
+        'latitude',
+        'longitude',
         'notes',
         'created_by',
     ];
@@ -50,6 +52,44 @@ class OneCampusSchoolReportModel extends Model
     }
 
     private static bool $bjsNotesSchemaChecked = false;
+    private static bool $geoSchemaChecked = false;
+
+    /**
+     * Add latitude/longitude columns to one_campus_school_reports once so school map pins persist cleanly.
+     */
+    public static function ensureGeoColumnsOnce(): void
+    {
+        if (self::$geoSchemaChecked) {
+            return;
+        }
+
+        self::$geoSchemaChecked = true;
+
+        try {
+            if (SystemSettingModel::getSetting('one_campus_school_geo_v1', '') === '1') {
+                return;
+            }
+
+            if (! \Illuminate\Support\Facades\Schema::hasTable('one_campus_school_reports')) {
+                return;
+            }
+
+            if (! \Illuminate\Support\Facades\Schema::hasColumn('one_campus_school_reports', 'latitude')) {
+                \Illuminate\Support\Facades\DB::statement('ALTER TABLE `one_campus_school_reports` ADD COLUMN `latitude` DECIMAL(10,7) NULL AFTER `mou_uploaded_at`');
+            }
+            if (! \Illuminate\Support\Facades\Schema::hasColumn('one_campus_school_reports', 'longitude')) {
+                \Illuminate\Support\Facades\DB::statement('ALTER TABLE `one_campus_school_reports` ADD COLUMN `longitude` DECIMAL(10,7) NULL AFTER `latitude`');
+            }
+
+            SystemSettingModel::setSetting(
+                'one_campus_school_geo_v1',
+                '1',
+                'Add latitude and longitude columns to one_campus_school_reports'
+            );
+        } catch (\Throwable $e) {
+            // Leave silently if database permissions disallow DDL; city-level fallback still works.
+        }
+    }
 
     /**
      * Expand one_campus_school_reports.bjs_notes to TEXT once so longer BJS revision comments never truncate/fail.

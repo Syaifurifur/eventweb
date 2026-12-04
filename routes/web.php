@@ -82,6 +82,7 @@ Route::middleware('legacy.auth')->group(function (): void {
     Route::get('calendar', [EventSuite::class, 'calendar'])->middleware('access:calendar');
     Route::get('master-data', [EventSuite::class, 'masterData'])->middleware('role:Admin Sistem');
     Route::post('master-data/campuses', [EventSuite::class, 'storeCampus'])->middleware('role:Admin Sistem');
+    Route::post('master-data/campuses/seed-locations', [EventSuite::class, 'seedCampusLocations'])->middleware('role:Admin Sistem');
     Route::post('master-data/campuses/{id}/update', [EventSuite::class, 'updateCampus'])->middleware('role:Admin Sistem')->whereNumber('id');
     Route::post('master-data/campuses/{id}/delete', [EventSuite::class, 'deleteCampus'])->middleware('role:Admin Sistem')->whereNumber('id');
     Route::post('master-data/categories', [EventSuite::class, 'storeEventCategory'])->middleware('role:Admin Sistem');
@@ -165,6 +166,10 @@ Route::middleware('legacy.auth')->group(function (): void {
     Route::get('one-campus/two-hangout/export', [EventSuite::class, 'exportOneCampusTwoHangout'])->middleware('access:one-campus');
     Route::get('one-campus/ojt', [EventSuite::class, 'oneCampusOjt'])->middleware('access:one-campus');
     Route::get('one-campus/schools', [EventSuite::class, 'oneCampusSchools'])->middleware('access:one-campus');
+    Route::get('one-campus/schools/map', [EventSuite::class, 'oneCampusSchoolsMap'])->middleware('access:one-campus');
+    Route::get('one-campus/schools/map/recommendations', [EventSuite::class, 'oneCampusSchoolsMapRecommendations'])->middleware('access:one-campus');
+    Route::get('one-campus/schools/map/campus-recommendations', [EventSuite::class, 'oneCampusCampusRecommendations'])->middleware('access:one-campus');
+    Route::get('one-campus/schools/map/conflicts', [EventSuite::class, 'oneCampusSchoolConflicts'])->middleware('access:one-campus');
     Route::get('one-campus/banners', [EventSuite::class, 'oneCampusBanners'])->middleware('access:one-campus');
     Route::get('one-campus/ojt/export', [EventSuite::class, 'exportOneCampusOjt'])->middleware('access:one-campus');
     Route::get('one-campus/schools/export', [EventSuite::class, 'exportOneCampusSchools'])->middleware('access:one-campus');
@@ -174,6 +179,8 @@ Route::middleware('legacy.auth')->group(function (): void {
     Route::get('one-campus/schools/{id}/edit', [EventSuite::class, 'editOneCampusSchool'])->middleware('access:one-campus')->whereNumber('id');
     Route::get('one-campus/schools/{id}/mou', [EventSuite::class, 'downloadOneCampusSchoolMou'])->middleware('access:one-campus')->whereNumber('id');
     Route::post('one-campus/schools/{id}/update', [EventSuite::class, 'updateOneCampusSchool'])->middleware('access:one-campus')->whereNumber('id');
+    Route::post('one-campus/schools/{id}/coordinates', [EventSuite::class, 'saveOneCampusSchoolCoordinates'])->middleware('access:one-campus')->whereNumber('id');
+    Route::post('one-campus/campuses/{id}/coordinates', [EventSuite::class, 'saveOneCampusCampusCoordinates'])->middleware('access:one-campus')->whereNumber('id');
     Route::post('one-campus/schools/{id}/delete', [EventSuite::class, 'deleteOneCampusSchool'])->middleware('access:one-campus')->whereNumber('id');
     Route::post('one-campus/gdrive-settings', [EventSuite::class, 'saveOneCampusGdriveSettings'])->middleware('access:one-campus');
     Route::post('one-campus/gdrive-test', [EventSuite::class, 'testOneCampusGdriveConnection'])->middleware('access:one-campus');
