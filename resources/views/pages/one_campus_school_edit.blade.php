@@ -7,7 +7,8 @@ $gdriveSettings = $gdriveSettings ?? [];
 $schoolId = (int) ($school['id'] ?? 0);
 $defaultPmbPeriod = $defaultPmbPeriod ?? 'Agustus 2026 - September 2027';
 $currentPmb = $school['pmb_period'] ?? $defaultPmbPeriod;
-$backUrl = site_url('one-campus/schools?pmb_period=' . urlencode($currentPmb));
+$returnUrl = is_string($returnUrl ?? null) && $returnUrl !== '' ? $returnUrl : null;
+$backUrl = $returnUrl ? site_url(ltrim($returnUrl, '/')) : site_url('one-campus/schools?pmb_period=' . urlencode($currentPmb));
 $hasMouFile = ! empty($school['mou_file']);
 $hasDriveLink = ! empty($school['mou_drive_link']);
 
@@ -163,6 +164,7 @@ $iconBg = $isBjsActive ? '#10b981' : ($isBjsRevision ? '#dc2626' : ($isBjsRevise
 
     <form action="<?= site_url('one-campus/schools/' . $schoolId . '/update') ?>" method="post" enctype="multipart/form-data">
         <?= csrf_field() ?>
+        <input type="hidden" name="return_url" value="<?= esc($returnUrl ?? '', 'attr') ?>">
 
         <!-- Baris 1: NPSN (dengan rekomendasi AI & auto-fill database nasional), Nama Sekolah, Kota, Jenis Skl, Status Skl -->
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; margin-bottom: 16px;">

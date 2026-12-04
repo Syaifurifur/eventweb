@@ -55,7 +55,95 @@
         const noMatchRow = document.createElement('tr');
         const noMatchCell = document.createElement('td');
         const pageSize = Math.max(1, Number.parseInt(table.dataset.pageSize || '5', 10));
+        const persistKey = (table.dataset.persistPageKey || '').trim();
+        let storageKey = '';
+        let pendingRestore = null;
         let currentPage = 1;
+
+        const readPersistedState = () => {
+            if (!storageKey) return null;
+            try {
+                const raw = window.sessionStorage.getItem(storageKey);
+                if (!raw) return null;
+                const parsed = JSON.parse(raw);
+                if (!parsed || typeof parsed !== 'object') return null;
+                if (parsed.ts && (Date.now() - Number(parsed.ts)) > 1800000) {
+                    window.sessionStorage.removeItem(storageKey);
+                    return null;
+                }
+                return parsed;
+            } catch (e) {
+                return null;
+            }
+        };
+
+        const syncUrlAndStorage = (extra = {}) => {
+            if (!persistKey) return;
+            try {
+                const currentUrl = new URL(window.location.href);
+                if (currentPage > 1) {
+                    currentUrl.searchParams.set('page', String(currentPage));
+                } else {
+                    currentUrl.searchParams.delete('page');
+                }
+                const nextRelative = currentUrl.pathname + (currentUrl.searchParams.toString() ? ('?' + currentUrl.searchParams.toString()) : '') + currentUrl.hash;
+                if (nextRelative !== (window.location.pathname + window.location.search + window.location.hash)) {
+                    window.history.replaceState(null, '', nextRelative);
+                }
+            } catch (e) {
+                // ignore history errors
+            }
+
+            if (!storageKey) return;
+            try {
+                const prev = readPersistedState() || {};
+                const nextState = {
+                    ...prev,
+                    page: currentPage,
+                    search: search?.value || '',
+                    ts: Date.now(),
+                    ...extra,
+                };
+                window.sessionStorage.setItem(storageKey, JSON.stringify(nextState));
+            } catch (e) {
+                // ignore storage quota errors
+            }
+        };
+
+        if (persistKey) {
+            try {
+                const initUrl = new URL(window.location.href);
+                const entries = [];
+                initUrl.searchParams.forEach((val, key) => {
+                    if (key !== 'page') {
+                        entries.push([key, val]);
+                    }
+                });
+                entries.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]));
+                const querySig = new URLSearchParams(entries).toString();
+                storageKey = `dt_page:${persistKey}:${initUrl.pathname}:${querySig}`;
+
+                const saved = readPersistedState();
+                const urlPageRaw = Number.parseInt(initUrl.searchParams.get('page') || '', 10);
+                const urlPageValid = Number.isInteger(urlPageRaw) && urlPageRaw >= 1 ? urlPageRaw : 0;
+
+                if (search && !search.value && saved?.search) {
+                    search.value = String(saved.search);
+                }
+
+                if (urlPageValid > 0) {
+                    currentPage = urlPageValid;
+                } else if (saved && Number.isInteger(saved.page) && saved.page >= 1) {
+                    currentPage = saved.page;
+                }
+
+                if (saved && (saved.restoreScroll || saved.schoolId)) {
+                    pendingRestore = saved;
+                }
+            } catch (e) {
+                storageKey = '';
+            }
+        }
 
         noMatchRow.hidden = true;
         noMatchRow.dataset.tableNoMatch = 'true';
@@ -73,6 +161,7 @@
             button.addEventListener('click', () => {
                 currentPage = page;
                 render();
+                syncUrlAndStorage({ restoreScroll: false, schoolId: '' });
             });
 
             return button;
@@ -86,6 +175,14 @@
                 return searchableText.toLowerCase().includes(query);
             });
             const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
+
+            if (pendingRestore?.schoolId) {
+                const targetIdx = filtered.findIndex((r) => String(r.dataset.schoolId || '') === String(pendingRestore.schoolId));
+                if (targetIdx !== -1) {
+                    currentPage = Math.floor(targetIdx / pageSize) + 1;
+                }
+            }
+
             currentPage = Math.min(Math.max(currentPage, 1), totalPages);
             const start = (currentPage - 1) * pageSize;
             const visibleRows = new Set(filtered.slice(start, start + pageSize));
@@ -144,9 +241,82 @@
         search?.addEventListener('input', () => {
             currentPage = 1;
             render();
+            syncUrlAndStorage({ restoreScroll: false, schoolId: '' });
         });
 
         render();
+
+        if (persistKey) {
+            syncUrlAndStorage();
+
+            table.__savePaginationContext = (schoolId = '') => {
+                syncUrlAndStorage({
+                    scrollY: window.scrollY || window.pageYOffset || 0,
+                    schoolId: String(schoolId || ''),
+                    restoreScroll: true,
+                });
+            };
+
+            if (pendingRestore?.restoreScroll) {
+                const restoreTargetId = String(pendingRestore.schoolId || '');
+                const restoreScrollY = Number(pendingRestore.scrollY || 0);
+                pendingRestore = null;
+                syncUrlAndStorage({ restoreScroll: false, schoolId: '' });
+
+                window.requestAnimationFrame(() => {
+                    const targetRow = restoreTargetId
+                        ? rows.find((r) => !r.hidden && String(r.dataset.schoolId || '') === restoreTargetId)
+                        : null;
+                    if (targetRow) {
+                        targetRow.scrollIntoView({ block: 'center', behavior: 'auto' });
+                        targetRow.classList.add('ocss-row-just-updated');
+                        window.setTimeout(() => {
+                            targetRow.classList.remove('ocss-row-just-updated');
+                        }, 2400);
+                    } else if (restoreScrollY > 0) {
+                        window.scrollTo({ top: restoreScrollY, behavior: 'auto' });
+                    }
+                });
+            }
+
+            const ownsElement = (el) => {
+                if (!el) return false;
+                if (panel && panel.contains(el)) return true;
+                return Boolean(el.closest('#bjsRevisionModal, #dialog-revision-list, #dialog-revision-note, #dialog-school-detail'));
+            };
+
+            document.addEventListener('submit', (e) => {
+                const form = e.target;
+                if (!(form instanceof HTMLFormElement) || !ownsElement(form)) return;
+                const returnInput = form.querySelector('input[name="return_url"][data-current-return-url]');
+                if (!returnInput && !form.closest('tr[data-page-row]') && form.id !== 'bjsRevisionForm') return;
+
+                const rowEl = form.closest('tr[data-school-id]');
+                const sid = form.dataset.schoolId || rowEl?.dataset.schoolId || '';
+                table.__savePaginationContext(sid);
+                if (returnInput) {
+                    returnInput.value = window.location.pathname + window.location.search;
+                }
+            });
+
+            document.addEventListener('click', (e) => {
+                const link = e.target instanceof Element ? e.target.closest('a[data-preserve-table-state]') : null;
+                if (!link || !ownsElement(link)) return;
+                const rowEl = link.closest('tr[data-school-id]');
+                const sid = link.dataset.schoolId || rowEl?.dataset.schoolId || '';
+                table.__savePaginationContext(sid);
+                try {
+                    const rawHref = link.getAttribute('href') || '';
+                    if (rawHref && rawHref !== '#') {
+                        const targetUrl = new URL(rawHref, window.location.origin);
+                        targetUrl.searchParams.set('return_url', window.location.pathname + window.location.search);
+                        link.setAttribute('href', targetUrl.pathname + targetUrl.search + targetUrl.hash);
+                    }
+                } catch (err) {
+                    // ignore invalid url
+                }
+            });
+        }
     });
 
     dismissDocumentNotificationLinks.forEach((link) => {

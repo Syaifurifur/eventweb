@@ -1064,7 +1064,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
 
     <!-- Tabel Rekap Sixty School -->
     <div class="table-wrap">
-        <table class="data-table ocss-table" data-paginated-table data-page-size="10">
+        <table class="data-table ocss-table" data-paginated-table data-page-size="10" data-persist-page-key="one_campus_schools">
             <thead>
                 <tr>
                     <th style="width: 44px;">#</th>
@@ -1148,7 +1148,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                     $rowStateClass = $isBjsRevision ? 'ocss-row-revision' : ($isBjsRevised ? 'ocss-row-revised' : '');
                     $schoolDataJsonAttr = esc(json_encode($schoolDataForModal, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP), 'attr');
                     ?>
-                    <tr data-page-row data-search-text="<?= esc($schoolSearchText, 'attr') ?>"<?= $rowStateClass !== '' ? ' class="' . $rowStateClass . '"' : '' ?>>
+                    <tr data-page-row data-school-id="<?= (int) $row['id'] ?>" data-search-text="<?= esc($schoolSearchText, 'attr') ?>"<?= $rowStateClass !== '' ? ' class="' . $rowStateClass . '"' : '' ?>>
                         <td class="ocss-index-cell"><?= esc((string) ($index + 1)) ?></td>
                         <td>
                             <div class="ocss-school-title"><?= esc($row['school_name']) ?></div>
@@ -1196,6 +1196,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                                 <?php elseif ($hasMouFile && ! empty($gdriveSettings['is_configured'])): ?>
                                     <form action="<?= site_url('one-campus/schools/' . $row['id'] . '/sync-drive') ?>" method="post" style="display: inline;">
                                         <?= csrf_field() ?>
+                                        <input type="hidden" name="return_url" value="" data-current-return-url>
                                         <button type="submit" class="ghost-button compact-button" style="color: #0d9488; border-color: #5eead4; font-size: 0.72rem; padding: 2px 7px;" title="Unggah file MOU ini langsung ke Google Drive Admin">
                                             &#9729; Kirim ke Drive
                                         </button>
@@ -1262,7 +1263,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                                 <?php endif; ?>
 
                                 <?php if ($isBjsRevision && empty($canVerifyBjs)): ?>
-                                    <a href="<?= site_url('one-campus/schools/' . $row['id'] . '/edit') ?>" class="ghost-button compact-button ocss-btn-revision-action">
+                                    <a href="<?= site_url('one-campus/schools/' . $row['id'] . '/edit') ?>" data-preserve-table-state data-school-id="<?= (int) $row['id'] ?>" class="ghost-button compact-button ocss-btn-revision-action">
                                         &#9998; Revisi &amp; Upload Ulang
                                     </a>
                                 <?php endif; ?>
@@ -1271,6 +1272,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                                 <div class="ocss-verify-actions">
                                     <form action="<?= site_url('one-campus/schools/' . $row['id'] . '/verify-bjs') ?>" method="post" style="display: inline-block;">
                                         <?= csrf_field() ?>
+                                        <input type="hidden" name="return_url" value="" data-current-return-url>
                                         <input type="hidden" name="action" value="<?= $isBjsActive ? 'unverify' : 'verify' ?>">
                                         <?php if ($isBjsActive): ?>
                                             <button type="submit" class="ghost-button compact-button" style="font-size: 0.7rem; padding: 2px 8px;" onclick="return confirm('Batalkan status verifikasi BJS untuk <?= esc($row['school_name'], 'attr') ?>?');" title="Batalkan verifikasi BJS">
@@ -1320,7 +1322,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                                     <iconify-icon icon="solar:eye-outline" class="text-sm"></iconify-icon>
                                     Detail
                                 </button>
-                                <a class="ghost-button compact-button" href="<?= site_url('one-campus/schools/' . $row['id'] . '/edit') ?>" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600; white-space: nowrap;" title="Edit Data Sekolah">
+                                <a class="ghost-button compact-button" href="<?= site_url('one-campus/schools/' . $row['id'] . '/edit') ?>" data-preserve-table-state data-school-id="<?= (int) $row['id'] ?>" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600; white-space: nowrap;" title="Edit Data Sekolah">
                                     &#9998; Kelola
                                 </a>
                             </div>
@@ -2104,7 +2106,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
             </span>
         </div>
         <div style="display: flex; align-items: center; gap: 8px;">
-            <a id="schoolDetailEditBtn" href="#" class="ghost-button" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600;">
+            <a id="schoolDetailEditBtn" href="#" data-preserve-table-state class="ghost-button" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600;">
                 ✎ Kelola / Edit Data Sekolah
             </a>
             <button type="button" class="ghost-button" onclick="document.getElementById('dialog-school-detail').close()">Tutup</button>
@@ -2261,6 +2263,7 @@ function openSchoolDetailModal(btn) {
     const editBtn = document.getElementById('schoolDetailEditBtn');
     if (editBtn) {
         editBtn.href = s.edit_url || '#';
+        editBtn.dataset.schoolId = s.id ? String(s.id) : '';
     }
 
     // Store current school data for "Copy All"
@@ -2687,6 +2690,7 @@ function openBjsRevisionModal(schoolId, schoolName, existingNotes) {
     const textarea = document.getElementById('bjsRevisionNotes');
     if (!modal || !form || !title || !textarea) return;
     form.setAttribute('action', '<?= site_url('one-campus/schools') ?>/' + encodeURIComponent(schoolId) + '/verify-bjs');
+    form.dataset.schoolId = schoolId ? String(schoolId) : '';
     title.textContent = schoolName || '-';
     textarea.value = existingNotes || '';
     modal.style.display = 'flex';
@@ -2855,6 +2859,7 @@ function openRevisionNoteReaderFromButton(btn) {
     const editLink = document.getElementById('revReaderEditLink');
     if (editLink) {
         editLink.href = s.edit_url || '#';
+        editLink.dataset.schoolId = s.id ? String(s.id) : '';
     }
 
     const editNoteBtn = document.getElementById('revReaderEditNoteBtn');
@@ -3011,7 +3016,7 @@ document.addEventListener('keydown', (e) => {
                                     &#9998; Edit Catatan
                                 </button>
                             <?php endif; ?>
-                            <a href="<?= site_url('one-campus/schools/' . $revRow['id'] . '/edit') ?>" class="ghost-button compact-button ocss-btn-revision-action">
+                            <a href="<?= site_url('one-campus/schools/' . $revRow['id'] . '/edit') ?>" data-preserve-table-state data-school-id="<?= (int) $revRow['id'] ?>" class="ghost-button compact-button ocss-btn-revision-action">
                                 &#9998; Revisi &amp; Upload Ulang
                             </a>
                         </div>
@@ -3065,7 +3070,7 @@ document.addEventListener('keydown', (e) => {
                         &#9998; Ubah Catatan
                     </button>
                 <?php endif; ?>
-                <a id="revReaderEditLink" href="#" class="ghost-button compact-button ocss-btn-revision-action">
+                <a id="revReaderEditLink" href="#" data-preserve-table-state class="ghost-button compact-button ocss-btn-revision-action">
                     &#9998; Revisi &amp; Upload Ulang
                 </a>
                 <button type="button" class="ghost-button compact-button" onclick="closeRevisionNoteReader()">Tutup</button>
@@ -3093,6 +3098,7 @@ document.addEventListener('keydown', (e) => {
         </div>
         <form id="bjsRevisionForm" method="post" action="">
             <?= csrf_field() ?>
+            <input type="hidden" name="return_url" value="" data-current-return-url>
             <input type="hidden" name="bjs_action" value="revision">
             <textarea id="bjsRevisionNotes" name="bjs_notes" class="control" rows="5" required placeholder="Contoh:&#10;- TTD Kepala Sekolah pada MoU belum ada&#10;- Link Google Drive belum diset publik"></textarea>
             <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px;">
@@ -3122,6 +3128,13 @@ html.dark .ocss-table tbody tr:hover {
 .ocss-row-revised {
     background: rgba(37, 99, 235, 0.04);
     box-shadow: inset 4px 0 0 #2563eb;
+}
+.ocss-row-just-updated {
+    background: rgba(13, 148, 136, 0.14) !important;
+    transition: background-color 0.6s ease;
+}
+html.dark .ocss-row-just-updated {
+    background: rgba(20, 184, 166, 0.22) !important;
 }
 .ocss-index-cell {
     color: var(--muted, #64748b);

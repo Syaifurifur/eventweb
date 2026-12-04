@@ -6525,12 +6525,57 @@ class EventSuite extends BaseController
             ->with('success', 'Data sekolah penerima BJS berhasil disimpan ke tahun PMB ' . $pmbPeriod . '.' . $driveNotice);
     }
 
+    private function sanitizeOneCampusReturnUrl(?string $raw): ?string
+    {
+        $raw = trim((string) $raw);
+        if ($raw === '' || str_starts_with($raw, '//') || preg_match('/[\r\n]/', $raw) === 1) {
+            return null;
+        }
+
+        if (str_starts_with($raw, '/')) {
+            $path = (string) parse_url($raw, PHP_URL_PATH);
+            if ($path === '' || ! str_starts_with($path, '/one-campus')) {
+                return null;
+            }
+            $query = (string) parse_url($raw, PHP_URL_QUERY);
+            return $query !== '' ? ($path . '?' . $query) : $path;
+        }
+
+        $parsed = parse_url($raw);
+        if (! is_array($parsed) || empty($parsed['scheme']) || empty($parsed['host'])) {
+            return null;
+        }
+        $scheme = strtolower((string) $parsed['scheme']);
+        if (! in_array($scheme, ['http', 'https'], true)) {
+            return null;
+        }
+        $expectedHost = strtolower((string) parse_url(site_url('/'), PHP_URL_HOST));
+        $actualHost = strtolower((string) $parsed['host']);
+        if ($expectedHost === '' || $actualHost !== $expectedHost) {
+            return null;
+        }
+        $path = (string) ($parsed['path'] ?? '');
+        if ($path === '' || ! str_starts_with($path, '/one-campus')) {
+            return null;
+        }
+        $query = (string) ($parsed['query'] ?? '');
+        return $query !== '' ? ($path . '?' . $query) : $path;
+    }
+
     public function editOneCampusSchool(int $id)
     {
         $model = new OneCampusSchoolReportModel();
         $school = $model->find($id);
         if (! $school || ! $this->canManageOneCampusReport($school)) {
             return redirect()->to(site_url('one-campus/schools'))->with('error', 'Data sekolah tidak ditemukan atau tidak bisa diakses.');
+        }
+
+        $returnUrl = $this->sanitizeOneCampusReturnUrl((string) ($this->request->getGet('return_url') ?? ''));
+        if ($returnUrl === null) {
+            $referer = $this->sanitizeOneCampusReturnUrl((string) ($_SERVER['HTTP_REFERER'] ?? ''));
+            if ($referer !== null && str_starts_with($referer, '/one-campus/schools') && ! str_contains($referer, '/edit')) {
+                $returnUrl = $referer;
+            }
         }
 
         $campuses = (new CampusModel())->orderBy('name', 'ASC')->findAll();
@@ -6566,6 +6611,7 @@ class EventSuite extends BaseController
             'defaultPmbPeriod' => \App\Models\SystemSettingModel::getSetting('one_campus_default_pmb_period', 'Agustus 2026 - September 2027'),
             'gdriveSettings' => $gdriveSettings,
             'students' => $students,
+            'returnUrl' => $returnUrl,
             'canVerifyBjs' => $this->canVerifyOneCampusBjs(),
         ]);
     }
@@ -6751,7 +6797,18 @@ class EventSuite extends BaseController
             $this->notifyOneCampusSchoolRegistered($updatePayload, $submitterName, $currentUserId);
         }
 
-        return redirect()->to(site_url('one-campus/schools?pmb_period=' . urlencode($pmbPeriod)))
+        $returnUrl = $this->sanitizeOneCampusReturnUrl((string) ($this->request->getPost('return_url') ?? ''));
+        $redirectTarget = site_url('one-campus/schools?pmb_period=' . urlencode($pmbPeriod));
+        if ($returnUrl !== null) {
+            $returnQuery = [];
+            parse_str((string) parse_url($returnUrl, PHP_URL_QUERY), $returnQuery);
+            $returnPeriod = trim((string) ($returnQuery['pmb_period'] ?? ''));
+            if ($returnPeriod === '' || $returnPeriod === 'all' || $returnPeriod === $pmbPeriod) {
+                $redirectTarget = site_url(ltrim($returnUrl, '/'));
+            }
+        }
+
+        return redirect()->to($redirectTarget)
             ->with('success', 'Data sekolah penerima BJS berhasil diperbarui.' . $driveNotice);
     }
 
@@ -6857,16 +6914,21 @@ class EventSuite extends BaseController
         $safeName = 'MOU-' . preg_replace('/[^A-Za-z0-9_-]+/', '-', (string) ($school['npsn'] ?: $school['school_name'])) . '.pdf';
         $uploadResult = \App\Libraries\GoogleDriveUploadService::uploadFile($fullPath, $safeName);
 
+        $returnUrl = $this->sanitizeOneCampusReturnUrl((string) ($this->request->getPost('return_url') ?? ''));
+        $redirectBackOrReturn = static fn () => $returnUrl !== null
+            ? redirect()->to(site_url(ltrim($returnUrl, '/')))
+            : redirect()->back();
+
         if ($uploadResult['success'] && ! empty($uploadResult['drive_url'])) {
             $model->update($id, [
                 'mou_drive_link' => $uploadResult['drive_url'],
                 'mou_uploaded_at' => date('Y-m-d H:i:s'),
             ]);
 
-            return redirect()->back()->with('success', 'Dokumen MOU berhasil disinkronkan dan diunggah langsung ke Google Drive Admin!');
+            return $redirectBackOrReturn()->with('success', 'Dokumen MOU berhasil disinkronkan dan diunggah langsung ke Google Drive Admin!');
         }
 
-        return redirect()->back()->with('error', 'Gagal mengunggah ke Google Drive: ' . $uploadResult['message']);
+        return $redirectBackOrReturn()->with('error', 'Gagal mengunggah ke Google Drive: ' . $uploadResult['message']);
     }
 
     private function canVerifyOneCampusBjs(): bool
@@ -6878,8 +6940,13 @@ class EventSuite extends BaseController
 
     public function verifyOneCampusSchoolBjs(int $id)
     {
+        $returnUrl = $this->sanitizeOneCampusReturnUrl((string) ($this->request->getPost('return_url') ?? ''));
+        $redirectBackOrReturn = static fn () => $returnUrl !== null
+            ? redirect()->to(site_url(ltrim($returnUrl, '/')))
+            : redirect()->back();
+
         if (! $this->canVerifyOneCampusBjs()) {
-            return redirect()->back()->with('error', 'Hanya role Administrasi dan Superadmin yang berhak melakukan verifikasi program BJS.');
+            return $redirectBackOrReturn()->with('error', 'Hanya role Administrasi dan Superadmin yang berhak melakukan verifikasi program BJS.');
         }
 
         OneCampusSchoolReportModel::ensureBjsNotesTextColumnOnce();
@@ -6888,7 +6955,7 @@ class EventSuite extends BaseController
         $report = $model->find($id);
 
         if (! $report) {
-            return redirect()->back()->with('error', 'Data sekolah penerima BJS tidak ditemukan.');
+            return $redirectBackOrReturn()->with('error', 'Data sekolah penerima BJS tidak ditemukan.');
         }
 
         $currentStatus = (string) ($report['bjs_status'] ?? 'Belum Aktif');
@@ -6903,7 +6970,7 @@ class EventSuite extends BaseController
         }
 
         if ($newStatus === 'Perlu Revisi' && $notes === '') {
-            return redirect()->back()->with('error', 'Mohon isi komentar/catatan revisi BJS terlebih dahulu untuk pengunggah.');
+            return $redirectBackOrReturn()->with('error', 'Mohon isi komentar/catatan revisi BJS terlebih dahulu untuk pengunggah.');
         }
 
         $userId = (int) session('user.id');
@@ -6954,7 +7021,7 @@ class EventSuite extends BaseController
             $msg = "Verifikasi program BJS untuk {$report['school_name']} telah dibatalkan (Status: Belum Aktif).";
         }
 
-        return redirect()->back()->with('success', $msg);
+        return $redirectBackOrReturn()->with('success', $msg);
     }
 
     public function getAvailablePmbPeriods(): array
