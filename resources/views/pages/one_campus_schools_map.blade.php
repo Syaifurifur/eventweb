@@ -47,7 +47,6 @@ $recommendationsUrl = site_url('one-campus/schools/map/recommendations');
 <!-- Filter Kampus & Klaster PMB -->
 <section class="panel" style="margin-bottom: 16px;">
     <form class="report-filter-bar" action="<?= $mapBaseUrl ?>" method="get" data-campus-combobox style="margin-bottom: 12px;">
-        <input type="hidden" name="pmb_period" value="<?= esc($selectedPmbPeriod, 'attr') ?>">
         <label class="combo-field">
             Filter kampus
             <input
@@ -65,6 +64,7 @@ $recommendationsUrl = site_url('one-campus/schools/map/recommendations');
                 <?php endforeach; ?>
             </datalist>
         </label>
+        <input type="hidden" name="pmb_period" value="<?= esc($selectedPmbPeriod, 'attr') ?>">
         <div class="report-filter-actions">
             <button class="primary-button compact-button" type="submit">Terapkan Kampus</button>
             <a class="ghost-button compact-button" href="<?= $mapBaseUrl . '?pmb_period=' . urlencode($selectedPmbPeriod) ?>">Semua Kampus</a>

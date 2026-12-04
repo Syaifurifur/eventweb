@@ -5293,7 +5293,7 @@ class EventSuite extends BaseController
         }
 
         $selectedPmbPeriod = trim((string) ($this->request->getGet('pmb_period') ?? ''));
-        if ($selectedPmbPeriod === '') {
+        if ($selectedPmbPeriod === '' || ($selectedPmbPeriod !== 'all' && ! isset($availablePmbPeriods[$selectedPmbPeriod]))) {
             $selectedPmbPeriod = $defaultPmbPeriod;
         }
 
@@ -6208,7 +6208,7 @@ class EventSuite extends BaseController
         }
 
         $selectedPmbPeriod = trim((string) ($this->request->getGet('pmb_period') ?? ''));
-        if ($selectedPmbPeriod === '') {
+        if ($selectedPmbPeriod === '' || ($selectedPmbPeriod !== 'all' && ! isset($availablePmbPeriods[$selectedPmbPeriod]))) {
             $selectedPmbPeriod = $defaultPmbPeriod;
         }
 
@@ -7581,7 +7581,7 @@ class EventSuite extends BaseController
 
         $defaultPmbPeriod = \App\Models\SystemSettingModel::getSetting('one_campus_default_pmb_period', 'Agustus 2026 - September 2027');
         $selectedPmbPeriod = trim((string) ($this->request->getGet('pmb_period') ?? ''));
-        if ($selectedPmbPeriod === '') {
+        if ($selectedPmbPeriod === '' || ($selectedPmbPeriod !== 'all' && ! isset($availablePmbPeriods[$selectedPmbPeriod]))) {
             $selectedPmbPeriod = $defaultPmbPeriod;
         }
 

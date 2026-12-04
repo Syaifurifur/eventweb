@@ -519,7 +519,9 @@
 
     campusComboboxes.forEach((combo) => {
         const input = combo.querySelector('input[list]');
-        const hidden = combo.querySelector('input[type="hidden"]');
+        const hidden = combo.querySelector('input[type="hidden"][name="campus_id"]')
+            || combo.querySelector('input[type="hidden"][name$="_campus_id"]')
+            || combo.querySelector('input[type="hidden"]');
         const options = Array.from(combo.querySelectorAll('datalist option'));
 
         if (!input || !hidden) {
