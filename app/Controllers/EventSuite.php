@@ -5361,10 +5361,43 @@ class EventSuite extends BaseController
         ));
         $mouPendingNotificationCount = count($mouPendingNotificationSchools);
 
-        // Filter khusus Dokumen MoU yang sudah diupload
+        $totalSchoolsCount = count($filteredSchoolReports);
+        $inRevisionCount = count(array_filter(
+            $filteredSchoolReports,
+            static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Perlu Revisi'
+        ));
+        $revisedWaitingCount = count(array_filter(
+            $filteredSchoolReports,
+            static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Sudah Direvisi'
+        ));
+        $mouVerifiedActiveCount = count(array_filter(
+            $filteredSchoolReports,
+            static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Aktif'
+        ));
+        $schoolExecutiveSummary = [
+            'total_schools' => $totalSchoolsCount,
+            'mou_uploaded' => $mouUploadedCount,
+            'in_revision' => $inRevisionCount,
+            'revised_waiting' => $revisedWaitingCount,
+            'mou_verified_active' => $mouVerifiedActiveCount,
+            'mou_upload_pct' => $totalSchoolsCount > 0 ? (int) round(($mouUploadedCount / $totalSchoolsCount) * 100) : 0,
+            'verified_pct' => $totalSchoolsCount > 0 ? (int) round(($mouVerifiedActiveCount / $totalSchoolsCount) * 100) : 0,
+        ];
+
+        // Filter khusus Dokumen MoU & Status BJS
         $selectedMouFilter = trim((string) ($this->request->getGet('mou_filter') ?? ''));
         if ($selectedMouFilter === 'uploaded') {
             $filteredSchoolReports = array_values(array_filter($filteredSchoolReports, $hasMouFn));
+        } elseif ($selectedMouFilter === 'revision') {
+            $filteredSchoolReports = array_values(array_filter(
+                $filteredSchoolReports,
+                static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Perlu Revisi'
+            ));
+        } elseif ($selectedMouFilter === 'verified') {
+            $filteredSchoolReports = array_values(array_filter(
+                $filteredSchoolReports,
+                static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Aktif'
+            ));
         } else {
             $selectedMouFilter = '';
         }
@@ -5448,6 +5481,7 @@ class EventSuite extends BaseController
             'mouUploadedCount' => $mouUploadedCount,
             'mouPendingNotificationSchools' => $mouPendingNotificationSchools,
             'mouPendingNotificationCount' => $mouPendingNotificationCount,
+            'schoolExecutiveSummary' => $schoolExecutiveSummary,
             'canVerifyBjs' => $this->canVerifyOneCampusBjs(),
             'availablePmbPeriods' => $availablePmbPeriods,
             'pmbPeriodCounts' => $pmbPeriodCounts,

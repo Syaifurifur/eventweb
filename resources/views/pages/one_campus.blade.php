@@ -477,9 +477,98 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
         ));
         $mouPendingNotificationCount = (int) ($mouPendingNotificationCount ?? count($mouPendingNotificationSchools));
         $selectedMouFilter = $selectedMouFilter ?? '';
+        $sortKeepSortTop = ! empty($selectedSort) ? '&sort=' . urlencode($selectedSort) : '';
         $baseSortUrl = site_url('one-campus/schools?pmb_period=' . urlencode($selectedPmbPeriod) . ($selectedOneCampusId ? '&campus_id=' . urlencode((string) $selectedOneCampusId) : ''));
-        $baseSortWithMouFilterUrl = $baseSortUrl . ($selectedMouFilter === 'uploaded' ? '&mou_filter=uploaded' : '');
+        $baseSortWithMouFilterUrl = $baseSortUrl . ($selectedMouFilter !== '' ? '&mou_filter=' . urlencode($selectedMouFilter) : '');
+
+        $execSummary = $schoolExecutiveSummary ?? null;
+        if (! is_array($execSummary)) {
+            $fallbackTotal = count($schoolReports);
+            $fallbackMouUploaded = count(array_filter(
+                $schoolReports,
+                static fn (array $s): bool => trim((string) ($s['mou_file'] ?? '')) !== '' || trim((string) ($s['mou_drive_link'] ?? '')) !== ''
+            ));
+            $fallbackInRevision = count(array_filter(
+                $schoolReports,
+                static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Perlu Revisi'
+            ));
+            $fallbackRevisedWaiting = count(array_filter(
+                $schoolReports,
+                static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Sudah Direvisi'
+            ));
+            $fallbackVerified = count(array_filter(
+                $schoolReports,
+                static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Aktif'
+            ));
+            $execSummary = [
+                'total_schools' => $fallbackTotal,
+                'mou_uploaded' => $fallbackMouUploaded,
+                'in_revision' => $fallbackInRevision,
+                'revised_waiting' => $fallbackRevisedWaiting,
+                'mou_verified_active' => $fallbackVerified,
+                'mou_upload_pct' => $fallbackTotal > 0 ? (int) round(($fallbackMouUploaded / $fallbackTotal) * 100) : 0,
+                'verified_pct' => $fallbackTotal > 0 ? (int) round(($fallbackVerified / $fallbackTotal) * 100) : 0,
+            ];
+        }
+        $execTotalSchools = (int) ($execSummary['total_schools'] ?? 0);
+        $execMouUploaded = (int) ($execSummary['mou_uploaded'] ?? 0);
+        $execInRevision = (int) ($execSummary['in_revision'] ?? 0);
+        $execRevisedWaiting = (int) ($execSummary['revised_waiting'] ?? 0);
+        $execMouVerifiedActive = (int) ($execSummary['mou_verified_active'] ?? 0);
+        $execMouUploadPct = (int) ($execSummary['mou_upload_pct'] ?? 0);
+        $execVerifiedPct = (int) ($execSummary['verified_pct'] ?? 0);
     ?>
+
+    <!-- Laporan Eksekutif Simple: Ringkasan Sekolah & Status MoU -->
+    <div style="margin-bottom: 16px;">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px;">
+            <div style="display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px;">
+                <strong style="font-size: 0.96rem;">Laporan Eksekutif</strong>
+                <span style="font-size: 0.8rem; color: var(--muted, #64748b);">
+                    Klaster: <?= esc($selectedPmbPeriod === 'all' ? 'Semua Periode PMB' : $selectedPmbPeriod) ?> &bull; <?= esc($selectedOneCampusName !== '' ? $selectedOneCampusName : 'Semua Kampus') ?>
+                </span>
+            </div>
+            <?php if ($selectedMouFilter !== ''): ?>
+                <a href="<?= $baseSortUrl . $sortKeepSortTop ?>" class="ghost-button compact-button" style="font-size: 0.78rem;">
+                    Tampilkan Semua
+                </a>
+            <?php endif; ?>
+        </div>
+
+        <div class="metric-grid" style="margin-bottom: 0;">
+            <a href="<?= $baseSortUrl . $sortKeepSortTop ?>"
+               class="metric-card tone-blue"
+               style="text-decoration: none; color: inherit; display: block; min-height: 108px; padding: 14px 16px;<?= $selectedMouFilter === '' ? ' outline: 2px solid var(--blue); outline-offset: -2px;' : '' ?>">
+                <span>Sekolah Masuk</span>
+                <strong><?= esc(number_format($execTotalSchools)) ?></strong>
+                <small style="text-transform: none; font-weight: 500;"><?= $selectedMouFilter === '' ? 'Menampilkan semua data' : 'Total sekolah masuk' ?></small>
+            </a>
+
+            <a href="<?= $baseSortUrl . ($selectedMouFilter === 'uploaded' ? $sortKeepSortTop : '&mou_filter=uploaded' . $sortKeepSortTop) ?>"
+               class="metric-card tone-violet"
+               style="text-decoration: none; color: inherit; display: block; min-height: 108px; padding: 14px 16px;<?= $selectedMouFilter === 'uploaded' ? ' outline: 2px solid var(--violet); outline-offset: -2px;' : '' ?>">
+                <span>MoU Terupload</span>
+                <strong><?= esc(number_format($execMouUploaded)) ?></strong>
+                <small style="text-transform: none; font-weight: 500;"><?= esc((string) $execMouUploadPct) ?>% dari sekolah masuk</small>
+            </a>
+
+            <a href="<?= $baseSortUrl . ($selectedMouFilter === 'revision' ? $sortKeepSortTop : '&mou_filter=revision' . $sortKeepSortTop) ?>"
+               class="metric-card <?= $execInRevision > 0 ? 'tone-red' : 'tone-amber' ?>"
+               style="text-decoration: none; color: inherit; display: block; min-height: 108px; padding: 14px 16px;<?= $selectedMouFilter === 'revision' ? ' outline: 2px solid ' . ($execInRevision > 0 ? 'var(--red)' : 'var(--amber)') . '; outline-offset: -2px;' : '' ?>">
+                <span>Sedang Direvisi</span>
+                <strong><?= esc(number_format($execInRevision)) ?></strong>
+                <small style="text-transform: none; font-weight: 500;">Status Perlu Revisi<?= $execRevisedWaiting > 0 ? ' &bull; ' . esc((string) $execRevisedWaiting) . ' siap verifikasi ulang' : '' ?></small>
+            </a>
+
+            <a href="<?= $baseSortUrl . ($selectedMouFilter === 'verified' ? $sortKeepSortTop : '&mou_filter=verified' . $sortKeepSortTop) ?>"
+               class="metric-card tone-green"
+               style="text-decoration: none; color: inherit; display: block; min-height: 108px; padding: 14px 16px;<?= $selectedMouFilter === 'verified' ? ' outline: 2px solid var(--green); outline-offset: -2px;' : '' ?>">
+                <span>MoU Aktif Terverifikasi</span>
+                <strong><?= esc(number_format($execMouVerifiedActive)) ?></strong>
+                <small style="text-transform: none; font-weight: 500;"><?= esc((string) $execVerifiedPct) ?>% dari sekolah masuk</small>
+            </a>
+        </div>
+    </div>
 
     <!-- Notifikasi Halaman: Sekolah yang Sudah Mengupload Dokumen MoU (Belum Diverifikasi BJS) -->
     <?php if ($mouPendingNotificationCount > 0): ?>
@@ -888,7 +977,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
             <span style="color: var(--text-muted, #64748b); font-weight: 600;">Filter &amp; Urutkan:</span>
             <?php
             $baseSortUrl = site_url('one-campus/schools?pmb_period=' . urlencode($selectedPmbPeriod) . ($selectedOneCampusId ? '&campus_id=' . urlencode((string) $selectedOneCampusId) : ''));
-            $sortKeepFilter = ($selectedMouFilter === 'uploaded') ? '&mou_filter=uploaded' : '';
+            $sortKeepFilter = $selectedMouFilter !== '' ? '&mou_filter=' . urlencode($selectedMouFilter) : '';
             $sortKeepSort = ! empty($selectedSort) ? '&sort=' . urlencode($selectedSort) : '';
             ?>
             <a href="<?= $baseSortUrl . ($selectedMouFilter === 'uploaded' ? $sortKeepSort : '&mou_filter=uploaded' . $sortKeepSort) ?>"
@@ -909,7 +998,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
             <a href="<?= $baseSortUrl . $sortKeepFilter ?>&sort=name_asc" class="<?= ($selectedSort === 'name_asc') ? 'primary-button compact-button' : 'ghost-button compact-button' ?>" style="<?= ($selectedSort === 'name_asc') ? 'background: #0d9488; border-color: #0d9488; color: #fff; font-weight: 700;' : '' ?>">
                 Nama Sekolah (A-Z)
             </a>
-            <?php if (! empty($selectedSort) || $selectedMouFilter === 'uploaded'): ?>
+            <?php if (! empty($selectedSort) || $selectedMouFilter !== ''): ?>
                 <a href="<?= $baseSortUrl ?>" class="ghost-button compact-button" style="color: var(--text-muted, #64748b);" title="Reset Filter &amp; Pengurutan">
                     Reset
                 </a>
