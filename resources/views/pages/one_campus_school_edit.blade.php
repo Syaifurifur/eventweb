@@ -33,6 +33,7 @@ $schoolDataForModal = [
     'bjs_status' => (string) ($school['bjs_status'] ?? 'Belum Aktif'),
     'bjs_verifier_name' => (string) ($school['bjs_verifier_name'] ?? ''),
     'bjs_verified_at' => (string) ($school['bjs_verified_at'] ?? ''),
+    'bjs_notes' => (string) ($school['bjs_notes'] ?? ''),
     'pmb_count' => (int) ($school['pmb_count'] ?? 0),
     'mou_file' => (string) ($school['mou_file'] ?? ''),
     'mou_drive_link' => (string) ($school['mou_drive_link'] ?? ''),
@@ -107,8 +108,9 @@ $iconBg = $isBjsActive ? '#10b981' : ($isBjsRevision ? '#dc2626' : ($isBjsRevise
                 <?php endif; ?>
             </div>
             <?php if ($bjsNoteText !== ''): ?>
-                <div style="margin-top: 8px; padding: 8px 12px; border-radius: 8px; background: rgba(255, 255, 255, 0.85); border: 1px solid <?= $isBjsRevision ? '#fca5a5' : '#cbd5e1' ?>; font-size: 0.84rem; color: #7f1d1d;">
-                    <strong>Komentar / Catatan Revisi Administrasi:</strong> <?= esc($bjsNoteText) ?>
+                <div class="ocss-edit-note-box <?= $isBjsRevision ? 'is-revision' : ($isBjsRevised ? 'is-revised' : '') ?>">
+                    <strong class="ocss-edit-note-title">Komentar / Catatan Revisi Administrasi:</strong>
+                    <div class="ocss-edit-note-text"><?= esc($bjsNoteText) ?></div>
                 </div>
             <?php endif; ?>
         </div>
@@ -692,6 +694,20 @@ document.addEventListener('DOMContentLoaded', () => {
     </div>
 
     <div class="school-detail-body">
+        <!-- Catatan Revisi BJS (jika ada) -->
+        <div id="schoolDetailRevisionBox" class="ocss-detail-revision-box" style="display: none;">
+            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;">
+                <div style="min-width: 0; flex: 1;">
+                    <span id="schoolDetailRevisionTitle" class="ocss-detail-revision-title">Catatan Revisi BJS</span>
+                    <div id="dt_bjs_notes" class="ocss-detail-revision-text">-</div>
+                </div>
+                <button type="button" class="school-copy-btn" id="cp_bjs_notes" onclick="copyFieldById('dt_bjs_notes', 'Catatan Revisi BJS', this)" title="Salin Catatan Revisi BJS">
+                    <iconify-icon icon="solar:copy-outline"></iconify-icon>
+                    <span>Salin</span>
+                </button>
+            </div>
+        </div>
+
         <!-- Section 1: Identitas Satuan Pendidikan -->
         <div class="school-detail-section">
             <div class="school-detail-section-title">
@@ -1004,9 +1020,39 @@ function openSchoolDetailModal(btn) {
     if (s.bjs_status === 'Aktif') {
         bjsBadge.textContent = '✓ BJS Aktif';
         bjsBadge.className = 'status status-selesai';
+    } else if (s.bjs_status === 'Perlu Revisi') {
+        bjsBadge.textContent = '⚠ Perlu Revisi';
+        bjsBadge.className = 'status status-ditolak';
+    } else if (s.bjs_status === 'Sudah Direvisi') {
+        bjsBadge.textContent = '🔄 Sudah Direvisi';
+        bjsBadge.className = 'status status-disetujui';
     } else {
         bjsBadge.textContent = '⏳ BJS Belum Aktif';
         bjsBadge.className = 'status status-menunggu';
+    }
+
+    const revBox = document.getElementById('schoolDetailRevisionBox');
+    const revTitle = document.getElementById('schoolDetailRevisionTitle');
+    const revText = document.getElementById('dt_bjs_notes');
+    if (revBox && revText) {
+        const cleanNotes = s.bjs_notes ? String(s.bjs_notes).trim() : '';
+        if (cleanNotes !== '') {
+            revBox.classList.remove('is-revision', 'is-revised');
+            if (s.bjs_status === 'Perlu Revisi') {
+                revBox.classList.add('is-revision');
+                if (revTitle) revTitle.textContent = '⚠ Catatan Revisi BJS (Perlu Perbaikan)';
+            } else if (s.bjs_status === 'Sudah Direvisi') {
+                revBox.classList.add('is-revised');
+                if (revTitle) revTitle.textContent = '🔄 Catatan Revisi Sebelumnya (Sudah Direvisi)';
+            } else {
+                if (revTitle) revTitle.textContent = 'Catatan Verifikasi BJS';
+            }
+            revText.textContent = cleanNotes;
+            revBox.style.display = 'block';
+        } else {
+            revText.textContent = '-';
+            revBox.style.display = 'none';
+        }
     }
 
     function setVal(id, val, explicitCopy) {
@@ -1147,6 +1193,7 @@ function copyAllSchoolData() {
         'Periode PMB        : ' + (s.pmb_period || '-'),
         'Status Kerjasama   : ' + (s.status || 'Aktif'),
         'Status Beasiswa BJS: ' + (s.bjs_status || 'Belum Aktif'),
+        ...(s.bjs_notes ? ['Catatan Revisi BJS : ' + s.bjs_notes] : []),
         'Perolehan Mhs PMB  : ' + (s.pmb_count || 0) + ' Mahasiswa',
         'Dokumen MoU        : ' + (s.mou_drive_link || (s.mou_file ? 'Berkas Lokal' : '-')),
         'Catatan            : ' + (s.notes || '-'),
@@ -1230,6 +1277,90 @@ document.addEventListener('click', function(e) {
 
 
 <style>
+.ocss-edit-note-box {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.45);
+    border-left: 4px solid #64748b;
+    background: var(--surface, #ffffff);
+}
+.ocss-edit-note-box.is-revision {
+    border-color: rgba(220, 38, 38, 0.4);
+    border-left: 5px solid #dc2626;
+}
+.ocss-edit-note-box.is-revised {
+    border-color: rgba(37, 99, 235, 0.4);
+    border-left: 5px solid #2563eb;
+}
+.ocss-edit-note-title {
+    display: block;
+    font-size: 0.78rem;
+    margin-bottom: 3px;
+    color: #991b1b;
+}
+.ocss-edit-note-box.is-revised .ocss-edit-note-title {
+    color: #1d4ed8;
+}
+.ocss-edit-note-text {
+    font-size: 0.86rem;
+    line-height: 1.45;
+    color: var(--text-main, #0f172a);
+    white-space: pre-line;
+    word-break: break-word;
+}
+.ocss-detail-revision-box {
+    margin-bottom: 14px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.4);
+    border-left: 4px solid #64748b;
+    background: rgba(148, 163, 184, 0.1);
+}
+.ocss-detail-revision-box.is-revision {
+    border-color: rgba(220, 38, 38, 0.4);
+    border-left: 5px solid #dc2626;
+    background: rgba(220, 38, 38, 0.08);
+}
+.ocss-detail-revision-box.is-revised {
+    border-color: rgba(37, 99, 235, 0.4);
+    border-left: 5px solid #2563eb;
+    background: rgba(37, 99, 235, 0.08);
+}
+.ocss-detail-revision-title {
+    display: block;
+    font-size: 0.74rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted, #475569);
+    margin-bottom: 4px;
+}
+.ocss-detail-revision-box.is-revision .ocss-detail-revision-title {
+    color: #b91c1c;
+}
+.ocss-detail-revision-box.is-revised .ocss-detail-revision-title {
+    color: #1d4ed8;
+}
+.ocss-detail-revision-text {
+    font-size: 0.88rem;
+    line-height: 1.5;
+    color: var(--text-main, #0f172a);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+html.dark .ocss-edit-note-title,
+html.dark .ocss-detail-revision-box.is-revision .ocss-detail-revision-title {
+    color: #fca5a5;
+}
+html.dark .ocss-edit-note-box.is-revised .ocss-edit-note-title,
+html.dark .ocss-detail-revision-box.is-revised .ocss-detail-revision-title {
+    color: #93c5fd;
+}
+html.dark .ocss-edit-note-text,
+html.dark .ocss-detail-revision-text {
+    color: #f1f5f9;
+}
 html.dark .school-autocomplete-dropdown {
     background: #1e293b !important;
     border-color: #334155 !important;

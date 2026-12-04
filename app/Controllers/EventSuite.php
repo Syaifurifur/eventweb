@@ -5362,10 +5362,16 @@ class EventSuite extends BaseController
         $mouPendingNotificationCount = count($mouPendingNotificationSchools);
 
         $totalSchoolsCount = count($filteredSchoolReports);
-        $inRevisionCount = count(array_filter(
+        $revisionSchools = array_values(array_filter(
             $filteredSchoolReports,
             static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Perlu Revisi'
         ));
+        usort($revisionSchools, static function (array $a, array $b): int {
+            $tA = strtotime((string) ($a['updated_at'] ?: $a['created_at'] ?: '1970-01-01')) ?: 0;
+            $tB = strtotime((string) ($b['updated_at'] ?: $b['created_at'] ?: '1970-01-01')) ?: 0;
+            return $tB <=> $tA;
+        });
+        $inRevisionCount = count($revisionSchools);
         $revisedWaitingCount = count(array_filter(
             $filteredSchoolReports,
             static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Sudah Direvisi'
@@ -5481,6 +5487,7 @@ class EventSuite extends BaseController
             'mouUploadedCount' => $mouUploadedCount,
             'mouPendingNotificationSchools' => $mouPendingNotificationSchools,
             'mouPendingNotificationCount' => $mouPendingNotificationCount,
+            'revisionSchools' => $revisionSchools,
             'schoolExecutiveSummary' => $schoolExecutiveSummary,
             'canVerifyBjs' => $this->canVerifyOneCampusBjs(),
             'availablePmbPeriods' => $availablePmbPeriods,

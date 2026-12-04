@@ -570,6 +570,53 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
         </div>
     </div>
 
+    <?php
+        $revisionSchools = $revisionSchools ?? array_values(array_filter(
+            $schoolReports,
+            static fn (array $s): bool => ($s['bjs_status'] ?? '') === 'Perlu Revisi'
+        ));
+        $revisionCalloutCount = count($revisionSchools);
+    ?>
+    <?php if ($revisionCalloutCount > 0): ?>
+    <?php
+        $revPreviewNames = array_map(
+            static fn (array $r): string => (string) ($r['school_name'] ?? '-'),
+            array_slice($revisionSchools, 0, 2)
+        );
+        $revRemainingCount = max(0, $revisionCalloutCount - count($revPreviewNames));
+    ?>
+    <div id="bjs-revision-callout" class="ocss-revision-strip">
+        <div class="ocss-revision-strip-left">
+            <span class="ocss-revision-banner-icon" aria-hidden="true">&#9888;</span>
+            <div style="min-width: 0;">
+                <strong class="ocss-revision-banner-title">
+                    <?= esc((string) $revisionCalloutCount) ?> Sekolah Perlu Revisi Dokumen / Data BJS
+                </strong>
+                <span class="ocss-revision-banner-sub">
+                    <?= esc(implode(', ', $revPreviewNames)) ?><?= $revRemainingCount > 0 ? ', +' . esc((string) $revRemainingCount) . ' lainnya' : '' ?>
+                </span>
+            </div>
+        </div>
+        <div class="ocss-revision-strip-actions">
+            <button type="button"
+                    onclick="openRevisionCenterModal()"
+                    class="primary-button compact-button"
+                    style="background: #dc2626; border-color: #dc2626; color: #ffffff; font-weight: 700;">
+                &#128203; Daftar Catatan Revisi (<?= esc((string) $revisionCalloutCount) ?>)
+            </button>
+            <?php if ($selectedMouFilter === 'revision'): ?>
+                <a href="<?= $baseSortUrl . $sortKeepSortTop ?>" class="ghost-button compact-button" style="font-weight: 700;">
+                    Tampilkan Semua
+                </a>
+            <?php else: ?>
+                <a href="<?= $baseSortUrl . '&mou_filter=revision' . $sortKeepSortTop ?>" class="ghost-button compact-button ocss-btn-revision-action">
+                    Filter di Tabel
+                </a>
+            <?php endif; ?>
+        </div>
+    </div>
+    <?php endif; ?>
+
     <!-- Notifikasi Halaman: Sekolah yang Sudah Mengupload Dokumen MoU (Belum Diverifikasi BJS) -->
     <?php if ($mouPendingNotificationCount > 0): ?>
     <div id="mou-upload-notification-banner" style="background: linear-gradient(135deg, #ecfdf5 0%, #f0f9ff 100%); border: 1px solid #6ee7b7; border-left: 5px solid #0d9488; border-radius: 10px; padding: 14px 18px; margin-bottom: 16px; box-shadow: 0 4px 12px rgba(13, 148, 136, 0.08);">
@@ -792,7 +839,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
     </div>
 
     <!-- Upgrade Proses Input: Tambah Data Sekolah Penerima BJS (Sesuai Screenshot User) -->
-    <details id="drawer-add-school" class="panel management-drawer one-campus-drawer" style="margin-bottom: 20px; border-top: 3px solid #0d9488;" <?= $selectedProgram === 'school' ? 'open' : '' ?>>
+    <details id="drawer-add-school" class="panel management-drawer one-campus-drawer" style="margin-bottom: 20px; border-top: 3px solid #0d9488;">
         <summary style="cursor: pointer; display: flex; justify-content: space-between; align-items: center;">
             <div>
                 <span class="eyebrow" style="color: #0d9488;">Tambah Data Sekolah Penerima BJS</span>
@@ -961,9 +1008,12 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
         </div>
     </details>
 
-    <!-- Bar Aksi Tambahan: Upload Excel PMB & Fasilitas Sortir Data -->
+    <!-- Bar Aksi Tambahan: Tambah Sekolah, Upload Excel PMB & Fasilitas Sortir Data -->
     <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; background: var(--card-bg, #ffffff); border: 1px solid var(--border-color, #e2e8f0); border-radius: 8px; padding: 10px 14px;">
         <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+            <button type="button" class="primary-button compact-button" onclick="const d = document.getElementById('drawer-add-school'); if (d) { d.open = true; d.scrollIntoView({ behavior: 'smooth', block: 'start' }); }" style="background: #0d9488; border-color: #0d9488; color: #ffffff; font-weight: 700; display: inline-flex; align-items: center; gap: 5px;">
+                <span>&#10010;</span> Tambah Sekolah
+            </button>
             <button type="button" class="primary-button compact-button" onclick="document.getElementById('dialog-upload-pmb').showModal()" style="background: #0284c7; border-color: #0284c7; color: #ffffff; font-weight: 700; display: inline-flex; align-items: center; gap: 6px;">
                 <span>&#128228;</span> Upload Data PMB (Excel)
             </button>
@@ -1014,31 +1064,33 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
 
     <!-- Tabel Rekap Sixty School -->
     <div class="table-wrap">
-        <table class="data-table" data-paginated-table data-page-size="10">
+        <table class="data-table ocss-table" data-paginated-table data-page-size="10">
             <thead>
                 <tr>
-                    <th>No</th>
-                    <th>Kampus</th>
-                    <th>NPSN</th>
-                    <th>Nama Sekolah &amp; Kota</th>
-                    <th>Kontak Sekolah &amp; PIC</th>
-                    <th>Tahun PMB</th>
-                    <th>Dokumen MOU</th>
-                    <th>Status</th>
-                    <th>Status BJS</th>
-                    <th>
+                    <th style="width: 44px;">#</th>
+                    <th style="min-width: 240px;">Sekolah &amp; Kampus</th>
+                    <th style="min-width: 170px;">Kontak PIC</th>
+                    <th style="min-width: 140px;">Dokumen MoU</th>
+                    <th style="min-width: 260px;">Status BJS &amp; Catatan Revisi</th>
+                    <th style="width: 96px;">
                         <a href="<?= $baseSortUrl ?>&sort=<?= $selectedSort === 'pmb_desc' ? 'pmb_asc' : 'pmb_desc' ?>" style="color: inherit; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;" title="Klik untuk mengurutkan perolehan PMB">
-                            Perolehan PMB
+                            PMB
                             <span style="color: #0d9488; font-weight: 800;"><?= $selectedSort === 'pmb_desc' ? '&#9660;' : ($selectedSort === 'pmb_asc' ? '&#9650;' : '&#8645;') ?></span>
                         </a>
                     </th>
-                    <th>Aksi CRUD</th>
+                    <th style="width: 132px;">Aksi</th>
                 </tr>
             </thead>
             <tbody>
                 <?php foreach ($schoolReports as $index => $row): ?>
                     <?php
                     $schoolFormId = 'one-campus-school-update-' . $row['id'];
+                    $bjsStatusRow = (string) ($row['bjs_status'] ?? 'Belum Aktif');
+                    $isBjsActive = $bjsStatusRow === 'Aktif';
+                    $isBjsRevision = $bjsStatusRow === 'Perlu Revisi';
+                    $isBjsRevised = $bjsStatusRow === 'Sudah Direvisi';
+                    $bjsNotesRow = trim((string) ($row['bjs_notes'] ?? ''));
+
                     $schoolSearchText = implode(' ', [
                         $row['campus_name'] ?? '',
                         $row['npsn'] ?? '',
@@ -1054,7 +1106,8 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                         $row['contact_email'] ?? '',
                         $row['pmb_period'] ?? '',
                         $row['status'] ?? '',
-                        $row['bjs_status'] ?? '',
+                        $bjsStatusRow,
+                        $bjsNotesRow,
                         (string) ($row['pmb_count'] ?? ''),
                         $row['notes'] ?? '',
                     ]);
@@ -1079,9 +1132,10 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                         'campus_ubsi' => (string) ($row['campus_kode_ubsi'] ?? ($row['kode_ubsi'] ?? '')),
                         'pmb_period' => (string) ($row['pmb_period'] ?? ($defaultPmbPeriod ?? 'Agustus 2026 - September 2027')),
                         'status' => (string) ($row['status'] ?? 'Aktif'),
-                        'bjs_status' => (string) ($row['bjs_status'] ?? 'Belum Aktif'),
+                        'bjs_status' => $bjsStatusRow,
                         'bjs_verifier_name' => (string) ($row['bjs_verifier_name'] ?? ''),
                         'bjs_verified_at' => (string) ($row['bjs_verified_at'] ?? ''),
+                        'bjs_notes' => $bjsNotesRow,
                         'pmb_count' => (int) ($row['pmb_count'] ?? 0),
                         'mou_file' => (string) ($row['mou_file'] ?? ''),
                         'mou_drive_link' => (string) ($row['mou_drive_link'] ?? ''),
@@ -1091,147 +1145,152 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                         'creator_name' => (string) ($row['creator_name'] ?? 'Admin'),
                         'created_at' => ! empty($row['created_at']) ? date('d M Y, H:i', strtotime($row['created_at'])) . ' WIB' : '-',
                     ];
+                    $rowStateClass = $isBjsRevision ? 'ocss-row-revision' : ($isBjsRevised ? 'ocss-row-revised' : '');
+                    $schoolDataJsonAttr = esc(json_encode($schoolDataForModal, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP), 'attr');
                     ?>
-                    <tr data-page-row data-search-text="<?= esc($schoolSearchText, 'attr') ?>">
-                        <td><?= esc((string) ($index + 1)) ?></td>
+                    <tr data-page-row data-search-text="<?= esc($schoolSearchText, 'attr') ?>"<?= $rowStateClass !== '' ? ' class="' . $rowStateClass . '"' : '' ?>>
+                        <td class="ocss-index-cell"><?= esc((string) ($index + 1)) ?></td>
                         <td>
-                            <div style="font-weight: 600;">
-                                <?php if (! empty($row['campus_kode_kampus'])): ?>
-                                    <span class="status status-aktif" style="font-size: 0.7rem; padding: 1px 6px; margin-right: 4px; font-weight: 700;"><?= esc($row['campus_kode_kampus']) ?></span>
-                                <?php endif; ?>
-                                <?= esc($row['campus_name'] ?? '-') ?>
-                            </div>
-                        </td>
-                        <td><code><?= esc($row['npsn'] ?: '-') ?></code></td>
-                        <td>
-                            <div style="font-weight: 700; color: var(--text-main, #1e293b);"><?= esc($row['school_name']) ?></div>
-                            <div style="display: flex; gap: 4px; flex-wrap: wrap; margin-top: 3px; font-size: 0.74rem;">
-                                <span style="background: var(--badge-bg, #e2e8f0); color: var(--text-main, #334155); padding: 1px 6px; border-radius: 4px; font-weight: 600;">
-                                    <?= esc($row['school_type'] ?? 'SMA') ?>
-                                </span>
-                                <span style="background: <?= ($row['school_status'] ?? 'Negeri') === 'Negeri' ? '#e0f2fe' : '#fef3c7' ?>; color: <?= ($row['school_status'] ?? 'Negeri') === 'Negeri' ? '#0369a1' : '#b45309' ?>; padding: 1px 6px; border-radius: 4px; font-weight: 600;">
+                            <div class="ocss-school-title"><?= esc($row['school_name']) ?></div>
+                            <div class="ocss-meta-row">
+                                <span class="ocss-chip ocss-chip-mono">NPSN: <?= esc($row['npsn'] ?: '-') ?></span>
+                                <span class="ocss-chip"><?= esc($row['school_type'] ?? 'SMA') ?></span>
+                                <span class="ocss-chip <?= ($row['school_status'] ?? 'Negeri') === 'Negeri' ? 'ocss-chip-negeri' : 'ocss-chip-swasta' ?>">
                                     <?= esc($row['school_status'] ?? 'Negeri') ?>
                                 </span>
                                 <?php if (! empty($row['city'])): ?>
-                                    <span style="color: var(--text-muted, #64748b);"><?= esc($row['city']) ?></span>
+                                    <span class="ocss-muted-inline"><?= esc($row['city']) ?></span>
+                                <?php endif; ?>
+                            </div>
+                            <div class="ocss-campus-line">
+                                <?php if (! empty($row['campus_kode_kampus'])): ?>
+                                    <span class="ocss-chip ocss-chip-campus"><?= esc($row['campus_kode_kampus']) ?></span>
+                                <?php endif; ?>
+                                <span><?= esc($row['campus_name'] ?? '-') ?></span>
+                                <?php if ($selectedPmbPeriod === 'all'): ?>
+                                    <span class="ocss-chip"><?= esc($row['pmb_period'] ?? ($defaultPmbPeriod ?? 'Agustus 2026 - September 2027')) ?></span>
+                                <?php endif; ?>
+                                <?php if (($row['status'] ?? 'Aktif') !== 'Aktif'): ?>
+                                    <span class="status status-menunggu" style="font-size: 0.68rem; padding: 1px 6px;">Nonaktif</span>
                                 <?php endif; ?>
                             </div>
                         </td>
                         <td>
-                            <div style="font-size: 0.85rem;">
-                                <strong>PIC:</strong> <?= esc($row['contact_name'] ?? ($row['teacher_name'] ?? '-')) ?>
-                            </div>
-                            <div style="font-size: 0.78rem; color: var(--text-muted, #64748b);">
-                                &#128222; <?= esc($row['contact_phone'] ?? ($row['phone'] ?? '-')) ?>
-                            </div>
+                            <div class="ocss-pic-name"><?= esc($row['contact_name'] ?? ($row['teacher_name'] ?? '-')) ?></div>
+                            <div class="ocss-pic-sub">&#128222; <?= esc($row['contact_phone'] ?? ($row['phone'] ?? '-')) ?></div>
                             <?php if (! empty($row['headmaster_name'])): ?>
-                                <div style="font-size: 0.74rem; color: var(--text-muted, #64748b); margin-top: 2px;">
-                                    Kepsek: <?= esc($row['headmaster_name']) ?>
-                                </div>
+                                <div class="ocss-pic-muted">Kepsek: <?= esc($row['headmaster_name']) ?></div>
                             <?php endif; ?>
                         </td>
                         <td>
-                            <span class="status status-aktif" style="font-size: 0.78rem; white-space: nowrap;">
-                                <?= esc($row['pmb_period'] ?? ($defaultPmbPeriod ?? 'Agustus 2026 - September 2027')) ?>
-                            </span>
-                        </td>
-                        <td>
-                            <div style="display: flex; flex-direction: column; gap: 4px;">
+                            <div class="ocss-mou-stack">
                                 <?php if ($hasMouFile): ?>
-                                    <a class="ghost-button compact-button" href="<?= site_url('one-campus/schools/' . $row['id'] . '/mou') ?>" target="_blank" style="color: #ef4444; border-color: #fca5a5; display: inline-flex; align-items: center; gap: 4px; font-size: 0.76rem;" title="Buka Dokumen PDF MOU">
-                                        &#128196; Lihat PDF MOU
+                                    <a class="ghost-button compact-button" href="<?= site_url('one-campus/schools/' . $row['id'] . '/mou') ?>" target="_blank" style="color: #ef4444; border-color: #fca5a5; display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem;" title="Buka Dokumen PDF MOU">
+                                        &#128196; PDF
                                     </a>
                                 <?php endif; ?>
                                 <?php if ($hasDriveLink): ?>
-                                    <a class="ghost-button compact-button" href="<?= esc($row['mou_drive_link']) ?>" target="_blank" rel="noopener noreferrer" style="color: #0284c7; border-color: #7dd3fc; display: inline-flex; align-items: center; gap: 4px; font-size: 0.76rem;" title="Buka Google Drive Admin">
-                                        &#9729; Buka di Drive &nearr;
+                                    <a class="ghost-button compact-button" href="<?= esc($row['mou_drive_link']) ?>" target="_blank" rel="noopener noreferrer" style="color: #0284c7; border-color: #7dd3fc; display: inline-flex; align-items: center; gap: 4px; font-size: 0.75rem;" title="Buka Google Drive Admin">
+                                        &#9729; Drive &nearr;
                                     </a>
                                 <?php elseif ($hasMouFile && ! empty($gdriveSettings['is_configured'])): ?>
                                     <form action="<?= site_url('one-campus/schools/' . $row['id'] . '/sync-drive') ?>" method="post" style="display: inline;">
                                         <?= csrf_field() ?>
-                                        <button type="submit" class="ghost-button compact-button" style="color: #0d9488; border-color: #5eead4; font-size: 0.72rem; padding: 2px 6px;" title="Unggah file MOU ini langsung ke Google Drive Admin">
+                                        <button type="submit" class="ghost-button compact-button" style="color: #0d9488; border-color: #5eead4; font-size: 0.72rem; padding: 2px 7px;" title="Unggah file MOU ini langsung ke Google Drive Admin">
                                             &#9729; Kirim ke Drive
                                         </button>
                                     </form>
                                 <?php endif; ?>
                                 <?php if (! $hasMouFile && ! $hasDriveLink): ?>
-                                    <span class="status status-menunggu" style="font-size: 0.74rem;">Belum ada MOU</span>
+                                    <span class="ocss-chip">Belum upload</span>
                                 <?php endif; ?>
                             </div>
                         </td>
                         <td>
-                            <span class="status <?= ($row['status'] ?? 'Aktif') === 'Aktif' ? 'status-selesai' : 'status-menunggu' ?>" style="font-size: 0.78rem;">
-                                <?= esc($row['status'] ?? 'Aktif') ?>
-                            </span>
-                        </td>
-                        <td>
-                            <?php
-                            $bjsStatusRow = (string) ($row['bjs_status'] ?? 'Belum Aktif');
-                            $isBjsActive = $bjsStatusRow === 'Aktif';
-                            $isBjsRevision = $bjsStatusRow === 'Perlu Revisi';
-                            $isBjsRevised = $bjsStatusRow === 'Sudah Direvisi';
-                            $bjsNotesRow = trim((string) ($row['bjs_notes'] ?? ''));
-                            ?>
-                            <div style="display: flex; flex-direction: column; gap: 4px; align-items: flex-start;">
+                            <div class="ocss-bjs-stack">
                                 <?php if ($isBjsActive): ?>
-                                    <span class="status status-selesai" style="font-size: 0.74rem; font-weight: 700; background: #ecfdf5; color: #047857; border: 1px solid #a7f3d0;" title="Diverifikasi oleh <?= esc($row['bjs_verifier_name'] ?? 'Admin') ?> pada <?= esc($row['bjs_verified_at'] ?? '-') ?>">
-                                        ✓ BJS Aktif
+                                    <span class="status status-selesai" style="font-size: 0.74rem; font-weight: 700;" title="Diverifikasi oleh <?= esc($row['bjs_verifier_name'] ?? 'Admin') ?> pada <?= esc($row['bjs_verified_at'] ?? '-') ?>">
+                                        &#10003; BJS Aktif
                                     </span>
                                     <?php if (! empty($row['bjs_verifier_name'])): ?>
-                                        <span style="font-size: 0.68rem; color: var(--text-muted, #64748b);" title="<?= esc($row['bjs_verified_at'] ?? '') ?>">Oleh: <?= esc($row['bjs_verifier_name']) ?></span>
+                                        <span class="ocss-pic-muted" title="<?= esc($row['bjs_verified_at'] ?? '') ?>">Oleh: <?= esc($row['bjs_verifier_name']) ?></span>
                                     <?php endif; ?>
                                 <?php elseif ($isBjsRevision): ?>
-                                    <span class="status status-ditolak" style="font-size: 0.74rem; font-weight: 700; background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca;">
-                                        ⚠ Perlu Revisi
+                                    <span class="status status-ditolak" style="font-size: 0.74rem; font-weight: 700;">
+                                        &#9888; Perlu Revisi
                                     </span>
                                 <?php elseif ($isBjsRevised): ?>
-                                    <span class="status status-disetujui" style="font-size: 0.74rem; font-weight: 700; background: #eff6ff; color: #1d4ed8; border: 1px solid #bfdbfe;">
-                                        🔄 Sudah Direvisi (Siap Verifikasi)
+                                    <span class="status status-disetujui" style="font-size: 0.74rem; font-weight: 700;">
+                                        &#128260; Sudah Direvisi
                                     </span>
                                 <?php else: ?>
-                                    <span class="status status-menunggu" style="font-size: 0.74rem; font-weight: 700; background: #fffbeb; color: #b45309; border: 1px solid #fde68a;">
-                                        ⏳ Belum Aktif
+                                    <span class="status status-menunggu" style="font-size: 0.74rem; font-weight: 700;">
+                                        &#9203; Belum Aktif
                                     </span>
                                 <?php endif; ?>
 
                                 <?php if ($bjsNotesRow !== ''): ?>
-                                    <div style="font-size: 0.72rem; line-height: 1.35; color: <?= $isBjsRevision ? '#991b1b' : '#475569' ?>; background: <?= $isBjsRevision ? '#fff5f5' : '#f8fafc' ?>; border: 1px solid <?= $isBjsRevision ? '#fecaca' : '#cbd5e1' ?>; border-radius: 6px; padding: 4px 7px; max-width: 240px;">
-                                        <strong>Catatan:</strong> <?= esc($bjsNotesRow) ?>
+                                    <?php
+                                    $noteBoxModifier = $isBjsRevision ? 'is-revision' : ($isBjsRevised ? 'is-revised' : '');
+                                    $noteLines = array_values(array_filter(
+                                        array_map('trim', preg_split('/\r\n|\r|\n/', $bjsNotesRow) ?: []),
+                                        static fn (string $line): bool => $line !== ''
+                                    ));
+                                    $noteLineCount = count($noteLines);
+                                    $isLongNote = $noteLineCount > 1 || mb_strlen($bjsNotesRow) > 85;
+                                    ?>
+                                    <div class="ocss-note-box <?= $noteBoxModifier ?>">
+                                        <div class="ocss-note-head">
+                                            <div class="ocss-note-label" style="margin-bottom: 0;">
+                                                <?= $isBjsActive ? 'Catatan Verifikator' : 'Catatan Revisi' ?>
+                                                <?php if ($noteLineCount > 1): ?>
+                                                    <span class="ocss-note-count-badge"><?= esc((string) $noteLineCount) ?> poin</span>
+                                                <?php endif; ?>
+                                            </div>
+                                            <?php if ($isLongNote): ?>
+                                                <button type="button"
+                                                        class="ocss-note-more-btn"
+                                                        style="margin-top: 0;"
+                                                        data-school='<?= $schoolDataJsonAttr ?>'
+                                                        onclick="openRevisionNoteReaderFromButton(this)">
+                                                    Baca lengkap &rarr;
+                                                </button>
+                                            <?php endif; ?>
+                                        </div>
+                                        <div class="ocss-note-text is-clamped-2"><?= esc($bjsNotesRow) ?></div>
                                     </div>
                                 <?php endif; ?>
 
                                 <?php if ($isBjsRevision && empty($canVerifyBjs)): ?>
-                                    <a href="<?= site_url('one-campus/schools/' . $row['id'] . '/edit') ?>" class="ghost-button compact-button" style="font-size: 0.68rem; padding: 2px 7px; color: #b91c1c; border-color: #fca5a5; font-weight: 700;">
-                                        Revisi &amp; Upload Ulang &rarr;
+                                    <a href="<?= site_url('one-campus/schools/' . $row['id'] . '/edit') ?>" class="ghost-button compact-button ocss-btn-revision-action">
+                                        &#9998; Revisi &amp; Upload Ulang
                                     </a>
                                 <?php endif; ?>
 
                                 <?php if (! empty($canVerifyBjs)): ?>
-                                <!-- Tombol Verifikasi / Revisi / Batalkan khusus Administrasi & Superadmin -->
-                                <div style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px;">
+                                <div class="ocss-verify-actions">
                                     <form action="<?= site_url('one-campus/schools/' . $row['id'] . '/verify-bjs') ?>" method="post" style="display: inline-block;">
                                         <?= csrf_field() ?>
                                         <input type="hidden" name="action" value="<?= $isBjsActive ? 'unverify' : 'verify' ?>">
                                         <?php if ($isBjsActive): ?>
-                                            <button type="submit" class="ghost-button compact-button" style="font-size: 0.68rem; padding: 1px 6px; color: #94a3b8; border-color: #cbd5e1;" onclick="return confirm('Batalkan status verifikasi BJS untuk <?= esc($row['school_name'], 'attr') ?>?');" title="Batalkan verifikasi BJS">
+                                            <button type="submit" class="ghost-button compact-button" style="font-size: 0.7rem; padding: 2px 8px;" onclick="return confirm('Batalkan status verifikasi BJS untuk <?= esc($row['school_name'], 'attr') ?>?');" title="Batalkan verifikasi BJS">
                                                 Batalkan
                                             </button>
                                         <?php else: ?>
-                                            <button type="submit" class="primary-button compact-button" style="font-size: 0.7rem; padding: 2px 8px; background: #059669; border-color: #059669; color: #fff; font-weight: 700; display: inline-flex; align-items: center; gap: 3px;" onclick="return confirm('Verifikasi dan aktifkan program Beasiswa Juara Sekolah (BJS) untuk <?= esc($row['school_name'], 'attr') ?>?');" title="Verifikasi dan aktifkan BJS">
-                                                <span>&#10003;</span> Verifikasi BJS
+                                            <button type="submit" class="primary-button compact-button" style="font-size: 0.72rem; padding: 3px 9px; background: #059669; border-color: #059669; color: #fff; font-weight: 700; display: inline-flex; align-items: center; gap: 3px;" onclick="return confirm('Verifikasi dan aktifkan program Beasiswa Juara Sekolah (BJS) untuk <?= esc($row['school_name'], 'attr') ?>?');" title="Verifikasi dan aktifkan BJS">
+                                                <span>&#10003;</span> Verifikasi
                                             </button>
                                         <?php endif; ?>
                                     </form>
                                     <?php if (! $isBjsActive): ?>
                                         <button type="button"
-                                                class="ghost-button compact-button"
-                                                style="font-size: 0.68rem; padding: 2px 7px; color: #b91c1c; border-color: #fca5a5; font-weight: 700;"
+                                                class="ghost-button compact-button ocss-btn-revision-action"
                                                 data-school-id="<?= (int) $row['id'] ?>"
                                                 data-school-name="<?= esc($row['school_name'] ?? '-') ?>"
                                                 data-bjs-notes="<?= esc($bjsNotesRow) ?>"
                                                 onclick="openBjsRevisionModalFromButton(this)"
                                                 title="Tambahkan komentar revisi untuk pengunggah">
-                                            ⚠ Revisi
+                                            &#9888; Revisi
                                         </button>
                                     <?php endif; ?>
                                 </div>
@@ -1241,25 +1300,25 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                         <td>
                             <?php $pmbVal = (int) ($row['pmb_count'] ?? 0); ?>
                             <?php if ($pmbVal > 0): ?>
-                                <button type="button" class="ghost-button compact-button" onclick="showSchoolStudents(<?= (int) $row['id'] ?>, '<?= esc($row['school_name'], 'js') ?>')" style="color: #0284c7; border-color: #7dd3fc; font-weight: 700; font-size: 0.8rem; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; cursor: pointer;" title="Klik untuk melihat rincian nama mahasiswa baru dari sekolah ini">
+                                <button type="button" class="ghost-button compact-button" onclick="showSchoolStudents(<?= (int) $row['id'] ?>, '<?= esc($row['school_name'], 'js') ?>')" style="color: #0284c7; border-color: #7dd3fc; font-weight: 700; font-size: 0.78rem; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; cursor: pointer;" title="Klik untuk melihat rincian nama mahasiswa baru dari sekolah ini">
                                     <?php if ($selectedSort === 'pmb_desc'): ?>
-                                        <?= $index === 0 ? '🥇 ' : ($index === 1 ? '🥈 ' : ($index === 2 ? '🥉 ' : '#' . ($index + 1) . ' ')) ?>
+                                        <?= $index === 0 ? '&#129351; ' : ($index === 1 ? '&#129352; ' : ($index === 2 ? '&#129353; ' : '#' . ($index + 1) . ' ')) ?>
                                     <?php endif; ?>
                                     <strong><?= $pmbVal ?> Mhs</strong> &#128065;
                                 </button>
                             <?php else: ?>
-                                <span style="color: var(--text-muted, #94a3b8); font-size: 0.82rem;">0 Mhs</span>
+                                <span class="ocss-muted-inline">0</span>
                             <?php endif; ?>
                         </td>
                         <td>
-                            <div style="display: flex; align-items: center; gap: 6px; flex-wrap: nowrap;">
+                            <div class="ocss-actions">
                                 <button type="button" class="ghost-button compact-button btn-view-school"
-                                        data-school='<?= esc(json_encode($schoolDataForModal, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_HEX_AMP), 'attr') ?>'
+                                        data-school='<?= $schoolDataJsonAttr ?>'
                                         onclick="openSchoolDetailModal(this)"
                                         style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: #0284c7; border-color: #7dd3fc; background: rgba(2,132,199,0.06); white-space: nowrap;"
                                         title="Lihat Data Lengkap &amp; Salin Tiap Field">
                                     <iconify-icon icon="solar:eye-outline" class="text-sm"></iconify-icon>
-                                    Lihat Data
+                                    Detail
                                 </button>
                                 <a class="ghost-button compact-button" href="<?= site_url('one-campus/schools/' . $row['id'] . '/edit') ?>" style="display: inline-flex; align-items: center; gap: 4px; font-weight: 600; white-space: nowrap;" title="Edit Data Sekolah">
                                     &#9998; Kelola
@@ -1270,7 +1329,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                 <?php endforeach; ?>
                 <?php if ($schoolReports === []): ?>
                     <tr data-empty-row>
-                        <td colspan="11"><span class="muted-note">Tidak ada rekap One Campus Sixty School untuk kampus atau klaster PMB ini.</span></td>
+                        <td colspan="7"><span class="muted-note">Tidak ada rekap One Campus Sixty School untuk kampus atau klaster PMB ini.</span></td>
                     </tr>
                 <?php endif; ?>
             </tbody>
@@ -1748,6 +1807,20 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
     </div>
 
     <div class="school-detail-body">
+        <!-- Catatan Revisi BJS (jika ada) -->
+        <div id="schoolDetailRevisionBox" class="ocss-detail-revision-box" style="display: none;">
+            <div style="display: flex; align-items: flex-start; justify-content: space-between; gap: 10px;">
+                <div style="min-width: 0; flex: 1;">
+                    <span id="schoolDetailRevisionTitle" class="ocss-detail-revision-title">Catatan Revisi BJS</span>
+                    <div id="dt_bjs_notes" class="ocss-detail-revision-text">-</div>
+                </div>
+                <button type="button" class="school-copy-btn" id="cp_bjs_notes" onclick="copyFieldById('dt_bjs_notes', 'Catatan Revisi BJS', this)" title="Salin Catatan Revisi BJS">
+                    <iconify-icon icon="solar:copy-outline"></iconify-icon>
+                    <span>Salin</span>
+                </button>
+            </div>
+        </div>
+
         <!-- Section 1: Identitas Satuan Pendidikan -->
         <div class="school-detail-section">
             <div class="school-detail-section-title">
@@ -2063,9 +2136,39 @@ function openSchoolDetailModal(btn) {
     if (s.bjs_status === 'Aktif') {
         bjsBadge.textContent = '✓ BJS Aktif';
         bjsBadge.className = 'status status-selesai';
+    } else if (s.bjs_status === 'Perlu Revisi') {
+        bjsBadge.textContent = '⚠ Perlu Revisi';
+        bjsBadge.className = 'status status-ditolak';
+    } else if (s.bjs_status === 'Sudah Direvisi') {
+        bjsBadge.textContent = '🔄 Sudah Direvisi';
+        bjsBadge.className = 'status status-disetujui';
     } else {
         bjsBadge.textContent = '⏳ BJS Belum Aktif';
         bjsBadge.className = 'status status-menunggu';
+    }
+
+    const revBox = document.getElementById('schoolDetailRevisionBox');
+    const revTitle = document.getElementById('schoolDetailRevisionTitle');
+    const revText = document.getElementById('dt_bjs_notes');
+    if (revBox && revText) {
+        const cleanNotes = s.bjs_notes ? String(s.bjs_notes).trim() : '';
+        if (cleanNotes !== '') {
+            revBox.classList.remove('is-revision', 'is-revised');
+            if (s.bjs_status === 'Perlu Revisi') {
+                revBox.classList.add('is-revision');
+                if (revTitle) revTitle.textContent = '⚠ Catatan Revisi BJS (Perlu Perbaikan)';
+            } else if (s.bjs_status === 'Sudah Direvisi') {
+                revBox.classList.add('is-revised');
+                if (revTitle) revTitle.textContent = '🔄 Catatan Revisi Sebelumnya (Sudah Direvisi)';
+            } else {
+                if (revTitle) revTitle.textContent = 'Catatan Verifikasi BJS';
+            }
+            revText.textContent = cleanNotes;
+            revBox.style.display = 'block';
+        } else {
+            revText.textContent = '-';
+            revBox.style.display = 'none';
+        }
     }
 
     function setVal(id, val, explicitCopy) {
@@ -2212,6 +2315,7 @@ function copyAllSchoolData() {
         'Periode PMB        : ' + (s.pmb_period || '-'),
         'Status Kerjasama   : ' + (s.status || 'Aktif'),
         'Status Beasiswa BJS: ' + (s.bjs_status || 'Belum Aktif'),
+        ...(s.bjs_notes ? ['Catatan Revisi BJS : ' + s.bjs_notes] : []),
         'Perolehan Mhs PMB  : ' + (s.pmb_count || 0) + ' Mahasiswa',
         'Dokumen MoU        : ' + (s.mou_drive_link || (s.mou_file ? 'Berkas Lokal' : '-')),
         'Catatan            : ' + (s.notes || '-'),
@@ -2594,27 +2698,403 @@ function closeBjsRevisionModal() {
     if (modal) modal.style.display = 'none';
 }
 
+function appendRevisionTemplate(text) {
+    const textarea = document.getElementById('bjsRevisionNotes');
+    if (!textarea || !text) return;
+    const line = '- ' + String(text).trim();
+    const current = textarea.value.trim();
+    textarea.value = current !== '' ? (current + '\n' + line) : line;
+    textarea.focus();
+}
+
+function openRevisionCenterModal() {
+    const modal = document.getElementById('dialog-revision-list');
+    if (!modal) return;
+    modal.style.display = 'flex';
+    const searchInput = document.getElementById('revisionListSearch');
+    if (searchInput) {
+        searchInput.value = '';
+        filterRevisionListModal('');
+        searchInput.focus();
+    }
+}
+
+function closeRevisionCenterModal() {
+    const modal = document.getElementById('dialog-revision-list');
+    if (modal) modal.style.display = 'none';
+}
+
+function filterRevisionListModal(query) {
+    const cards = document.querySelectorAll('#dialog-revision-list .ocss-rev-center-card');
+    const q = String(query || '').trim().toLowerCase();
+    let visible = 0;
+    cards.forEach((card) => {
+        const hay = (card.getAttribute('data-rev-search') || '').toLowerCase();
+        const match = q === '' || hay.includes(q);
+        card.style.display = match ? 'block' : 'none';
+        if (match) visible++;
+    });
+    const counter = document.getElementById('revisionListCount');
+    if (counter) {
+        counter.textContent = 'Menampilkan ' + visible + ' dari ' + cards.length + ' sekolah';
+    }
+    const emptyEl = document.getElementById('revisionListEmpty');
+    if (emptyEl) {
+        emptyEl.style.display = visible === 0 ? 'block' : 'none';
+    }
+}
+
+function renderFormattedRevisionLines(container, rawNotes) {
+    if (!container) return;
+    while (container.firstChild) {
+        container.removeChild(container.firstChild);
+    }
+    const lines = String(rawNotes || '')
+        .split(/\r\n|\r|\n/)
+        .map((line) => line.trim())
+        .filter((line) => line !== '');
+
+    if (lines.length === 0) {
+        const p = document.createElement('p');
+        p.style.margin = '0';
+        p.textContent = '-';
+        container.appendChild(p);
+        return;
+    }
+
+    if (lines.length === 1) {
+        const p = document.createElement('p');
+        p.style.margin = '0';
+        p.style.whiteSpace = 'pre-wrap';
+        p.textContent = lines[0];
+        container.appendChild(p);
+        return;
+    }
+
+    const ul = document.createElement('ul');
+    ul.className = 'ocss-rev-bullets';
+    lines.forEach((line) => {
+        const cleaned = line.replace(/^(?:[-*•]|\d+[.)])\s*/, '').trim();
+        const li = document.createElement('li');
+        li.textContent = cleaned !== '' ? cleaned : line;
+        ul.appendChild(li);
+    });
+    container.appendChild(ul);
+}
+
+function openRevisionNoteReaderFromButton(btn) {
+    if (!btn) return;
+    const raw = btn.getAttribute('data-school');
+    if (!raw) return;
+    let s;
+    try {
+        s = JSON.parse(raw);
+    } catch (e) {
+        console.error('Failed to parse school data for revision reader', e);
+        return;
+    }
+
+    const modal = document.getElementById('dialog-revision-note');
+    if (!modal) return;
+
+    document.getElementById('revReaderSchoolName').textContent = s.school_name || '-';
+    document.getElementById('revReaderCampusMeta').textContent = (s.campus_name || 'Semua Kampus') + (s.npsn ? (' • NPSN: ' + s.npsn) : '');
+
+    const badge = document.getElementById('revReaderStatusBadge');
+    if (badge) {
+        if (s.bjs_status === 'Aktif') {
+            badge.textContent = '✓ BJS Aktif';
+            badge.className = 'status status-selesai';
+        } else if (s.bjs_status === 'Perlu Revisi') {
+            badge.textContent = '⚠ Perlu Revisi';
+            badge.className = 'status status-ditolak';
+        } else if (s.bjs_status === 'Sudah Direvisi') {
+            badge.textContent = '🔄 Sudah Direvisi';
+            badge.className = 'status status-disetujui';
+        } else {
+            badge.textContent = '⏳ Belum Aktif';
+            badge.className = 'status status-menunggu';
+        }
+    }
+
+    const bodyBox = document.getElementById('revReaderBodyBox');
+    if (bodyBox) {
+        bodyBox.classList.remove('is-revision', 'is-revised');
+        if (s.bjs_status === 'Perlu Revisi') bodyBox.classList.add('is-revision');
+        else if (s.bjs_status === 'Sudah Direvisi') bodyBox.classList.add('is-revised');
+    }
+
+    renderFormattedRevisionLines(document.getElementById('revReaderBody'), s.bjs_notes || '');
+
+    const copyBtn = document.getElementById('revReaderCopyBtn');
+    if (copyBtn) {
+        copyBtn.setAttribute('data-note', s.bjs_notes || '');
+        copyBtn.textContent = 'Salin Catatan';
+    }
+
+    const pdfBtn = document.getElementById('revReaderPdfLink');
+    if (pdfBtn) {
+        if (s.mou_url) {
+            pdfBtn.href = s.mou_url;
+            pdfBtn.style.display = 'inline-flex';
+        } else {
+            pdfBtn.style.display = 'none';
+        }
+    }
+
+    const driveBtn = document.getElementById('revReaderDriveLink');
+    if (driveBtn) {
+        if (s.mou_drive_link) {
+            driveBtn.href = s.mou_drive_link;
+            driveBtn.style.display = 'inline-flex';
+        } else {
+            driveBtn.style.display = 'none';
+        }
+    }
+
+    const editLink = document.getElementById('revReaderEditLink');
+    if (editLink) {
+        editLink.href = s.edit_url || '#';
+    }
+
+    const editNoteBtn = document.getElementById('revReaderEditNoteBtn');
+    if (editNoteBtn) {
+        if (s.bjs_status === 'Aktif') {
+            editNoteBtn.style.display = 'none';
+        } else {
+            editNoteBtn.style.display = 'inline-flex';
+            editNoteBtn.onclick = function () {
+                closeRevisionNoteReader();
+                openBjsRevisionModal(s.id, s.school_name || '-', s.bjs_notes || '');
+            };
+        }
+    }
+
+    modal.style.display = 'flex';
+}
+
+function closeRevisionNoteReader() {
+    const modal = document.getElementById('dialog-revision-note');
+    if (modal) modal.style.display = 'none';
+}
+
+function copyRevisionNoteText(btn) {
+    if (!btn) return;
+    const text = btn.getAttribute('data-note') || '';
+    if (!text.trim()) return;
+    const orig = btn.textContent;
+    const markCopied = () => {
+        btn.textContent = '✓ Tersalin!';
+        setTimeout(() => { btn.textContent = orig; }, 1600);
+    };
+    if (navigator.clipboard && window.isSecureContext) {
+        navigator.clipboard.writeText(text).then(markCopied).catch(() => {
+            if (typeof fallbackCopy === 'function') fallbackCopy(text, markCopied);
+        });
+    } else if (typeof fallbackCopy === 'function') {
+        fallbackCopy(text, markCopied);
+    }
+}
+
 document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape') {
         closeBjsRevisionModal();
+        closeRevisionCenterModal();
+        closeRevisionNoteReader();
     }
 });
 </script>
 
+<?php if ($showSchool): ?>
+<?php $revisionSchools = $revisionSchools ?? []; ?>
+<div id="dialog-revision-list" onclick="if (event.target === this) closeRevisionCenterModal();" class="ocss-rev-overlay" style="display: none;">
+    <div class="ocss-rev-modal ocss-rev-modal-lg">
+        <div class="ocss-rev-modal-head">
+            <div>
+                <strong class="ocss-revision-banner-title" style="font-size: 1.04rem;">
+                    &#9888; Daftar Catatan Revisi BJS (<?= esc((string) count($revisionSchools)) ?> Sekolah)
+                </strong>
+                <span class="ocss-revision-banner-sub">
+                    Cari sekolah atau catatan revisi tertentu, salin poin revisi, atau langsung buka halaman perbaikan.
+                </span>
+            </div>
+            <button type="button" onclick="closeRevisionCenterModal()" class="ghost-button compact-button" style="font-size: 1rem; padding: 4px 10px;" title="Tutup">✕</button>
+        </div>
+
+        <div class="ocss-rev-searchbar">
+            <input type="search"
+                   id="revisionListSearch"
+                   class="control"
+                   placeholder="Cari nama sekolah, kampus, NPSN, atau isi catatan revisi..."
+                   oninput="filterRevisionListModal(this.value)">
+            <span id="revisionListCount" class="ocss-muted-inline" style="white-space: nowrap;">
+                Menampilkan <?= esc((string) count($revisionSchools)) ?> dari <?= esc((string) count($revisionSchools)) ?> sekolah
+            </span>
+        </div>
+
+        <div class="ocss-rev-center-list">
+            <?php foreach ($revisionSchools as $revIdx => $revRow): ?>
+                <?php
+                $revNoteRaw = trim((string) ($revRow['bjs_notes'] ?? ''));
+                $revLines = array_values(array_filter(
+                    array_map('trim', preg_split('/\r\n|\r|\n/', $revNoteRaw) ?: []),
+                    static fn (string $line): bool => $line !== ''
+                ));
+                $revSearchBlob = implode(' ', [
+                    $revRow['school_name'] ?? '',
+                    $revRow['campus_name'] ?? '',
+                    $revRow['npsn'] ?? '',
+                    $revNoteRaw,
+                ]);
+                $revUpdatedRaw = (string) ($revRow['updated_at'] ?: $revRow['created_at'] ?: '');
+                $revUpdatedLabel = $revUpdatedRaw !== '' ? date('d M Y H:i', strtotime($revUpdatedRaw)) : '';
+                ?>
+                <div class="ocss-rev-center-card" data-rev-search="<?= esc($revSearchBlob, 'attr') ?>">
+                    <div class="ocss-rev-center-card-head">
+                        <div>
+                            <span class="ocss-chip ocss-chip-mono">#<?= esc((string) ($revIdx + 1)) ?></span>
+                            <strong class="ocss-revision-school-name" style="margin-left: 4px;"><?= esc($revRow['school_name'] ?? '-') ?></strong>
+                            <span class="ocss-revision-campus-name">(<?= esc($revRow['campus_name'] ?? 'Semua Kampus') ?>)</span>
+                            <?php if (! empty($revRow['npsn'])): ?>
+                                <span class="ocss-chip ocss-chip-mono">NPSN: <?= esc($revRow['npsn']) ?></span>
+                            <?php endif; ?>
+                        </div>
+                        <?php if ($revUpdatedLabel !== ''): ?>
+                            <span class="ocss-muted-inline"><?= esc($revUpdatedLabel) ?></span>
+                        <?php endif; ?>
+                    </div>
+
+                    <div class="ocss-rev-center-card-body">
+                        <?php if (count($revLines) > 1): ?>
+                            <ul class="ocss-rev-bullets">
+                                <?php foreach ($revLines as $revLine): ?>
+                                    <?php $cleanRevLine = trim((string) preg_replace('/^(?:[-*•]|\d+[.)])\s*/u', '', $revLine)); ?>
+                                    <li><?= esc($cleanRevLine !== '' ? $cleanRevLine : $revLine) ?></li>
+                                <?php endforeach; ?>
+                            </ul>
+                        <?php else: ?>
+                            <p style="margin: 0;"><?= esc($revNoteRaw !== '' ? $revNoteRaw : 'Perlu perbaikan data / dokumen MoU.') ?></p>
+                        <?php endif; ?>
+                    </div>
+
+                    <div class="ocss-rev-center-card-foot">
+                        <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                            <?php if (! empty($revRow['mou_file'])): ?>
+                                <a href="<?= site_url('one-campus/schools/' . $revRow['id'] . '/mou') ?>" target="_blank" class="ghost-button compact-button" style="font-size: 0.72rem; color: #ef4444; border-color: #fca5a5;">
+                                    &#128196; PDF
+                                </a>
+                            <?php endif; ?>
+                            <?php if (! empty($revRow['mou_drive_link'])): ?>
+                                <a href="<?= esc($revRow['mou_drive_link']) ?>" target="_blank" rel="noopener noreferrer" class="ghost-button compact-button" style="font-size: 0.72rem; color: #0284c7; border-color: #7dd3fc;">
+                                    &#9729; Drive &nearr;
+                                </a>
+                            <?php endif; ?>
+                            <?php if ($revNoteRaw !== ''): ?>
+                                <button type="button"
+                                        class="ghost-button compact-button"
+                                        style="font-size: 0.72rem;"
+                                        data-note="<?= esc($revNoteRaw, 'attr') ?>"
+                                        onclick="copyRevisionNoteText(this)">
+                                    Salin Catatan
+                                </button>
+                            <?php endif; ?>
+                        </div>
+                        <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                            <?php if (! empty($canVerifyBjs)): ?>
+                                <button type="button"
+                                        class="ghost-button compact-button"
+                                        style="font-size: 0.72rem;"
+                                        data-school-id="<?= (int) $revRow['id'] ?>"
+                                        data-school-name="<?= esc($revRow['school_name'] ?? '-', 'attr') ?>"
+                                        data-bjs-notes="<?= esc($revNoteRaw, 'attr') ?>"
+                                        onclick="closeRevisionCenterModal(); openBjsRevisionModalFromButton(this);">
+                                    &#9998; Edit Catatan
+                                </button>
+                            <?php endif; ?>
+                            <a href="<?= site_url('one-campus/schools/' . $revRow['id'] . '/edit') ?>" class="ghost-button compact-button ocss-btn-revision-action">
+                                &#9998; Revisi &amp; Upload Ulang
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            <?php endforeach; ?>
+            <div id="revisionListEmpty" style="display: none; text-align: center; padding: 24px 12px;" class="ocss-muted-inline">
+                Tidak ada catatan revisi yang cocok dengan kata kunci pencarian.
+            </div>
+        </div>
+
+        <div class="ocss-rev-modal-foot">
+            <button type="button" class="ghost-button compact-button" onclick="closeRevisionCenterModal()">Tutup</button>
+        </div>
+    </div>
+</div>
+
+<div id="dialog-revision-note" onclick="if (event.target === this) closeRevisionNoteReader();" class="ocss-rev-overlay" style="display: none;">
+    <div class="ocss-rev-modal ocss-rev-modal-md">
+        <div class="ocss-rev-modal-head">
+            <div>
+                <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+                    <strong id="revReaderSchoolName" class="ocss-revision-school-name" style="font-size: 1.02rem;">-</strong>
+                    <span id="revReaderStatusBadge" class="status status-ditolak" style="font-size: 0.74rem;">&#9888; Perlu Revisi</span>
+                </div>
+                <span id="revReaderCampusMeta" class="ocss-revision-banner-sub">-</span>
+            </div>
+            <button type="button" onclick="closeRevisionNoteReader()" class="ghost-button compact-button" style="font-size: 1rem; padding: 4px 10px;" title="Tutup">✕</button>
+        </div>
+
+        <div id="revReaderBodyBox" class="ocss-detail-revision-box is-revision" style="max-height: 48vh; overflow-y: auto; margin: 12px 0;">
+            <span class="ocss-detail-revision-title">Catatan Revisi BJS</span>
+            <div id="revReaderBody" class="ocss-detail-revision-text"></div>
+        </div>
+
+        <div class="ocss-rev-modal-foot" style="justify-content: space-between;">
+            <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                <button type="button" id="revReaderCopyBtn" class="ghost-button compact-button" data-note="" onclick="copyRevisionNoteText(this)">
+                    Salin Catatan
+                </button>
+                <a id="revReaderPdfLink" href="#" target="_blank" class="ghost-button compact-button" style="display: none; color: #ef4444; border-color: #fca5a5;">
+                    &#128196; PDF
+                </a>
+                <a id="revReaderDriveLink" href="#" target="_blank" rel="noopener noreferrer" class="ghost-button compact-button" style="display: none; color: #0284c7; border-color: #7dd3fc;">
+                    &#9729; Drive &nearr;
+                </a>
+            </div>
+            <div style="display: flex; flex-wrap: wrap; gap: 6px; align-items: center;">
+                <?php if (! empty($canVerifyBjs)): ?>
+                    <button type="button" id="revReaderEditNoteBtn" class="ghost-button compact-button">
+                        &#9998; Ubah Catatan
+                    </button>
+                <?php endif; ?>
+                <a id="revReaderEditLink" href="#" class="ghost-button compact-button ocss-btn-revision-action">
+                    &#9998; Revisi &amp; Upload Ulang
+                </a>
+                <button type="button" class="ghost-button compact-button" onclick="closeRevisionNoteReader()">Tutup</button>
+            </div>
+        </div>
+    </div>
+</div>
+<?php endif; ?>
+
 <div id="bjsRevisionModal" onclick="if (event.target === this) closeBjsRevisionModal();" style="display: none; position: fixed; inset: 0; z-index: 9999; background: rgba(15, 23, 42, 0.55); align-items: center; justify-content: center; padding: 16px;">
-    <div style="background: var(--surface, #ffffff); color: var(--text-main, #0f172a); border-radius: 12px; max-width: 480px; width: 100%; padding: 20px; box-shadow: 0 20px 40px rgba(0,0,0,0.25); border: 1px solid var(--border-color, #e2e8f0);">
+    <div style="background: var(--surface, #ffffff); color: var(--text-main, #0f172a); border-radius: 12px; max-width: 520px; width: 100%; padding: 20px; box-shadow: 0 20px 40px rgba(0,0,0,0.25); border: 1px solid var(--border-color, #e2e8f0);">
         <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
             <strong style="font-size: 1rem; color: #b91c1c;">⚠ Komentar Revisi BJS</strong>
             <button type="button" onclick="closeBjsRevisionModal()" style="background: none; border: none; font-size: 1.2rem; cursor: pointer; color: #64748b;">&times;</button>
         </div>
-        <p style="font-size: 0.84rem; color: var(--text-muted, #475569); margin: 0 0 12px 0;">
+        <p style="font-size: 0.84rem; color: var(--text-muted, #475569); margin: 0 0 10px 0;">
             Sekolah: <strong id="bjsRevisionSchoolName">-</strong><br>
-            Tuliskan bagian yang perlu diperbaiki agar pengunggah dapat merevisi dan meng-upload ulang dokumen sebelum diverifikasi.
+            Tuliskan poin perbaikan (1 baris per poin agar tampil rapi sebagai daftar bullet).
         </p>
+        <div class="ocss-template-chips">
+            <button type="button" class="ocss-template-chip" onclick="appendRevisionTemplate('TTD Kepala Sekolah pada MoU belum ada')">+ TTD Kepsek belum ada</button>
+            <button type="button" class="ocss-template-chip" onclick="appendRevisionTemplate('Stempel sekolah pada MoU belum terlihat jelas')">+ Stempel sekolah belum terlihat</button>
+            <button type="button" class="ocss-template-chip" onclick="appendRevisionTemplate('Link Google Drive MoU belum diset publik / akses ditolak')">+ Link Drive belum publik</button>
+            <button type="button" class="ocss-template-chip" onclick="appendRevisionTemplate('Periode PMB atau data sekolah belum sesuai')">+ Periode PMB / data belum sesuai</button>
+        </div>
         <form id="bjsRevisionForm" method="post" action="">
             <?= csrf_field() ?>
             <input type="hidden" name="bjs_action" value="revision">
-            <textarea id="bjsRevisionNotes" name="bjs_notes" class="control" rows="4" required placeholder="Contoh: Tanda tangan kepala sekolah pada MoU belum ada / link Google Drive belum publik..."></textarea>
+            <textarea id="bjsRevisionNotes" name="bjs_notes" class="control" rows="5" required placeholder="Contoh:&#10;- TTD Kepala Sekolah pada MoU belum ada&#10;- Link Google Drive belum diset publik"></textarea>
             <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px;">
                 <button type="button" class="ghost-button compact-button" onclick="closeBjsRevisionModal()">Batal</button>
                 <button type="submit" class="primary-button compact-button" style="background: #dc2626; border-color: #dc2626; color: #fff; font-weight: 700;">Kirim Komentar Revisi</button>
@@ -2624,6 +3104,503 @@ document.addEventListener('keydown', (e) => {
 </div>
 
 <style>
+.ocss-table th,
+.ocss-table td {
+    padding: 12px 14px;
+    vertical-align: top;
+}
+.ocss-table tbody tr:hover {
+    background: rgba(15, 23, 42, 0.025);
+}
+html.dark .ocss-table tbody tr:hover {
+    background: rgba(255, 255, 255, 0.03);
+}
+.ocss-row-revision {
+    background: rgba(220, 38, 38, 0.045);
+    box-shadow: inset 4px 0 0 #dc2626;
+}
+.ocss-row-revised {
+    background: rgba(37, 99, 235, 0.04);
+    box-shadow: inset 4px 0 0 #2563eb;
+}
+.ocss-index-cell {
+    color: var(--muted, #64748b);
+    font-weight: 600;
+}
+.ocss-school-title {
+    font-weight: 700;
+    font-size: 0.92rem;
+    color: var(--text-main, #0f172a);
+    line-height: 1.3;
+    margin-bottom: 5px;
+}
+.ocss-meta-row,
+.ocss-campus-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.75rem;
+}
+.ocss-campus-line {
+    margin-top: 6px;
+    color: var(--text-muted, #475569);
+}
+.ocss-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 7px;
+    border-radius: 5px;
+    font-size: 0.72rem;
+    font-weight: 600;
+    background: rgba(148, 163, 184, 0.16);
+    color: var(--text-main, #334155);
+}
+.ocss-chip-mono {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.ocss-chip-negeri {
+    background: rgba(2, 132, 199, 0.12);
+    color: #0369a1;
+}
+.ocss-chip-swasta {
+    background: rgba(217, 119, 6, 0.14);
+    color: #b45309;
+}
+.ocss-chip-campus {
+    background: rgba(13, 148, 136, 0.14);
+    color: #0f766e;
+    font-weight: 700;
+}
+.ocss-muted-inline {
+    color: var(--muted, #64748b);
+    font-size: 0.76rem;
+}
+.ocss-pic-name {
+    font-weight: 600;
+    font-size: 0.85rem;
+    color: var(--text-main, #1e293b);
+    margin-bottom: 2px;
+}
+.ocss-pic-sub {
+    font-size: 0.78rem;
+    color: var(--text-muted, #475569);
+}
+.ocss-pic-muted {
+    font-size: 0.72rem;
+    color: var(--muted, #64748b);
+    margin-top: 2px;
+}
+.ocss-mou-stack,
+.ocss-bjs-stack {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+}
+.ocss-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.ocss-verify-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+.ocss-note-box {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    border-left: 3px solid #64748b;
+    background: rgba(148, 163, 184, 0.08);
+}
+.ocss-note-box.is-revision {
+    border-color: rgba(220, 38, 38, 0.35);
+    border-left: 4px solid #dc2626;
+    background: rgba(220, 38, 38, 0.08);
+}
+.ocss-note-box.is-revised {
+    border-color: rgba(37, 99, 235, 0.35);
+    border-left: 4px solid #2563eb;
+    background: rgba(37, 99, 235, 0.08);
+}
+.ocss-note-label {
+    font-size: 0.7rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted, #475569);
+    margin-bottom: 3px;
+}
+.ocss-note-box.is-revision .ocss-note-label {
+    color: #b91c1c;
+}
+.ocss-note-box.is-revised .ocss-note-label {
+    color: #1d4ed8;
+}
+.ocss-note-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 4px;
+}
+.ocss-note-count-badge {
+    display: inline-block;
+    margin-left: 4px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background: rgba(148, 163, 184, 0.22);
+    font-size: 0.66rem;
+    font-weight: 700;
+    text-transform: none;
+    letter-spacing: 0;
+}
+.ocss-note-text {
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--text-main, #1e293b);
+    white-space: pre-line;
+    word-break: break-word;
+}
+.ocss-note-text.is-clamped,
+.ocss-note-text.is-clamped-2 {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+.ocss-note-text.is-clamped {
+    -webkit-line-clamp: 3;
+}
+.ocss-note-text.is-clamped-2 {
+    -webkit-line-clamp: 2;
+}
+.ocss-revision-strip {
+    margin-bottom: 16px;
+    padding: 12px 16px;
+    border-radius: 10px;
+    border: 1px solid rgba(220, 38, 38, 0.35);
+    border-left: 5px solid #dc2626;
+    background: rgba(220, 38, 38, 0.06);
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+.ocss-revision-strip-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    flex: 1 1 280px;
+}
+.ocss-revision-strip-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.ocss-rev-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 9998;
+    background: rgba(15, 23, 42, 0.58);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 16px;
+}
+.ocss-rev-modal {
+    background: var(--surface, #ffffff);
+    color: var(--text-main, #0f172a);
+    border: 1px solid var(--border-color, #e2e8f0);
+    border-radius: 12px;
+    width: 100%;
+    padding: 18px 20px;
+    box-shadow: 0 24px 48px rgba(15, 23, 42, 0.28);
+    display: flex;
+    flex-direction: column;
+    max-height: 88vh;
+}
+.ocss-rev-modal-lg {
+    max-width: 780px;
+}
+.ocss-rev-modal-md {
+    max-width: 560px;
+}
+.ocss-rev-modal-head {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--border-color, #e2e8f0);
+}
+.ocss-rev-searchbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+    margin: 12px 0;
+}
+.ocss-rev-searchbar .control {
+    flex: 1 1 260px;
+}
+.ocss-rev-center-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    overflow-y: auto;
+    max-height: 60vh;
+    padding-right: 4px;
+}
+.ocss-rev-center-card {
+    background: var(--bg-hover, #f8fafc);
+    border: 1px solid rgba(220, 38, 38, 0.25);
+    border-left: 4px solid #dc2626;
+    border-radius: 9px;
+    padding: 11px 13px;
+}
+.ocss-rev-center-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin-bottom: 7px;
+}
+.ocss-rev-center-card-body {
+    font-size: 0.84rem;
+    line-height: 1.5;
+    color: var(--text-main, #1e293b);
+    margin-bottom: 9px;
+}
+.ocss-rev-center-card-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.ocss-rev-bullets {
+    margin: 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+.ocss-rev-modal-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding-top: 10px;
+    border-top: 1px solid var(--border-color, #e2e8f0);
+}
+.ocss-template-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 10px;
+}
+.ocss-template-chip {
+    border: 1px dashed rgba(220, 38, 38, 0.45);
+    background: rgba(220, 38, 38, 0.06);
+    color: #b91c1c;
+    border-radius: 999px;
+    padding: 3px 9px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+.ocss-template-chip:hover {
+    background: rgba(220, 38, 38, 0.14);
+}
+html.dark .ocss-rev-modal {
+    background: #0f172a;
+    color: #f1f5f9;
+    border-color: #334155;
+}
+html.dark .ocss-rev-center-card {
+    background: #1e293b;
+}
+html.dark .ocss-rev-center-card-body {
+    color: #e2e8f0;
+}
+html.dark .ocss-template-chip {
+    color: #fca5a5;
+    border-color: rgba(248, 113, 113, 0.45);
+    background: rgba(220, 38, 38, 0.14);
+}
+.ocss-note-more-btn {
+    margin-top: 5px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: #0284c7;
+    font-size: 0.74rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+.ocss-note-more-btn:hover {
+    text-decoration: underline;
+}
+.ocss-btn-revision-action {
+    font-size: 0.72rem;
+    padding: 3px 8px;
+    color: #b91c1c;
+    border-color: rgba(220, 38, 38, 0.45);
+    font-weight: 700;
+}
+.ocss-revision-banner {
+    margin-bottom: 16px;
+    padding: 14px 16px;
+    border-radius: 10px;
+    border: 1px solid rgba(220, 38, 38, 0.35);
+    border-left: 5px solid #dc2626;
+    background: rgba(220, 38, 38, 0.06);
+}
+.ocss-revision-banner-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-bottom: 10px;
+}
+.ocss-revision-banner-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 999px;
+    background: #dc2626;
+    color: #ffffff;
+    font-size: 1rem;
+    flex-shrink: 0;
+}
+.ocss-revision-banner-title {
+    display: block;
+    font-size: 0.94rem;
+    color: #991b1b;
+}
+.ocss-revision-banner-sub {
+    font-size: 0.8rem;
+    color: var(--muted, #475569);
+}
+.ocss-revision-banner-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 8px;
+}
+.ocss-revision-banner-item {
+    background: var(--surface, #ffffff);
+    border: 1px solid rgba(220, 38, 38, 0.28);
+    border-radius: 8px;
+    padding: 9px 11px;
+}
+.ocss-revision-banner-item-meta {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    margin-bottom: 5px;
+}
+.ocss-revision-school-name {
+    font-size: 0.84rem;
+    color: var(--text-main, #0f172a);
+}
+.ocss-revision-campus-name {
+    font-size: 0.76rem;
+    color: var(--muted, #64748b);
+}
+.ocss-revision-banner-note {
+    font-size: 0.8rem;
+    line-height: 1.4;
+    color: var(--text-main, #1e293b);
+    white-space: pre-line;
+    word-break: break-word;
+}
+.ocss-detail-revision-box {
+    margin-bottom: 14px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid rgba(148, 163, 184, 0.4);
+    border-left: 4px solid #64748b;
+    background: rgba(148, 163, 184, 0.1);
+}
+.ocss-detail-revision-box.is-revision {
+    border-color: rgba(220, 38, 38, 0.4);
+    border-left: 5px solid #dc2626;
+    background: rgba(220, 38, 38, 0.08);
+}
+.ocss-detail-revision-box.is-revised {
+    border-color: rgba(37, 99, 235, 0.4);
+    border-left: 5px solid #2563eb;
+    background: rgba(37, 99, 235, 0.08);
+}
+.ocss-detail-revision-title {
+    display: block;
+    font-size: 0.74rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--muted, #475569);
+    margin-bottom: 4px;
+}
+.ocss-detail-revision-box.is-revision .ocss-detail-revision-title {
+    color: #b91c1c;
+}
+.ocss-detail-revision-box.is-revised .ocss-detail-revision-title {
+    color: #1d4ed8;
+}
+.ocss-detail-revision-text {
+    font-size: 0.88rem;
+    line-height: 1.5;
+    color: var(--text-main, #0f172a);
+    white-space: pre-wrap;
+    word-break: break-word;
+}
+html.dark .ocss-school-title,
+html.dark .ocss-pic-name,
+html.dark .ocss-note-text,
+html.dark .ocss-revision-school-name,
+html.dark .ocss-revision-banner-note,
+html.dark .ocss-detail-revision-text {
+    color: #f1f5f9;
+}
+html.dark .ocss-chip {
+    background: rgba(148, 163, 184, 0.18);
+    color: #e2e8f0;
+}
+html.dark .ocss-chip-negeri {
+    color: #7dd3fc;
+}
+html.dark .ocss-chip-swasta {
+    color: #fcd34d;
+}
+html.dark .ocss-chip-campus {
+    color: #5eead4;
+}
+html.dark .ocss-note-box.is-revision .ocss-note-label,
+html.dark .ocss-revision-banner-title,
+html.dark .ocss-btn-revision-action,
+html.dark .ocss-detail-revision-box.is-revision .ocss-detail-revision-title {
+    color: #fca5a5;
+}
+html.dark .ocss-note-box.is-revised .ocss-note-label,
+html.dark .ocss-detail-revision-box.is-revised .ocss-detail-revision-title,
+html.dark .ocss-note-more-btn {
+    color: #93c5fd;
+}
 html.dark .school-autocomplete-dropdown {
     background: #1e293b !important;
     border-color: #334155 !important;
