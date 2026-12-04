@@ -1036,7 +1036,8 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                title="Filter hanya sekolah yang sudah upload dokumen MoU">
                 &#128196; Sudah Upload MoU (<?= esc((string) ($mouUploadedCount ?? 0)) ?>)
             </a>
-            <a href="<?= $baseSortUrl . $sortKeepFilter ?>&sort=mou_uploaded" class="<?= ($selectedSort === 'mou_uploaded') ? 'primary-button compact-button' : 'ghost-button compact-button' ?>" style="<?= ($selectedSort === 'mou_uploaded') ? 'background: #0d9488; border-color: #0d9488; color: #fff; font-weight: 700;' : '' ?>" title="Urutkan sekolah yang sudah upload MoU paling atas">
+            <?php $isPrioritizeMou = $selectedSort === 'mou_uploaded' || ($selectedMouFilter === 'uploaded' && empty($selectedSort)); ?>
+            <a href="<?= $baseSortUrl . $sortKeepFilter ?>&sort=mou_uploaded" class="<?= $isPrioritizeMou ? 'primary-button compact-button' : 'ghost-button compact-button' ?>" style="<?= $isPrioritizeMou ? 'background: #0d9488; border-color: #0d9488; color: #fff; font-weight: 700;' : '' ?>" title="Urutkan sekolah berdasarkan unggahan MoU terbaru">
                 &#8645; Prioritas MoU Terupload
             </a>
             <a href="<?= $baseSortUrl . $sortKeepFilter ?>&sort=pmb_desc" class="<?= ($selectedSort === 'pmb_desc') ? 'primary-button compact-button' : 'ghost-button compact-button' ?>" style="<?= ($selectedSort === 'pmb_desc') ? 'background: #0d9488; border-color: #0d9488; color: #fff; font-weight: 700;' : '' ?>" title="Urutkan dari perolehan PMB terbanyak ke tersedikit">
@@ -1204,6 +1205,15 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                                 <?php endif; ?>
                                 <?php if (! $hasMouFile && ! $hasDriveLink): ?>
                                     <span class="ocss-chip">Belum upload</span>
+                                <?php else: ?>
+                                    <?php
+                                    $mouTimeRaw = (string) ($row['mou_uploaded_at'] ?: $row['updated_at'] ?: $row['created_at'] ?: '');
+                                    $mouTimeTs = $mouTimeRaw !== '' ? strtotime($mouTimeRaw) : false;
+                                    $mouTimeLabel = $mouTimeTs !== false ? date('d M Y H:i', $mouTimeTs) : '';
+                                    ?>
+                                    <?php if ($mouTimeLabel !== ''): ?>
+                                        <span class="ocss-pic-muted" title="Waktu unggah dokumen MoU">Upload: <?= esc($mouTimeLabel) ?></span>
+                                    <?php endif; ?>
                                 <?php endif; ?>
                             </div>
                         </td>

@@ -5348,12 +5348,16 @@ class EventSuite extends BaseController
         // Hitung & kumpulkan daftar sekolah yang sudah upload dokumen MoU (untuk filter)
         // serta yang belum diverifikasi BJS (untuk banner Notifikasi Dokumen MoU)
         $hasMouFn = static fn (array $s): bool => trim((string) ($s['mou_file'] ?? '')) !== '' || trim((string) ($s['mou_drive_link'] ?? '')) !== '';
-        $mouUploadedSchools = array_values(array_filter($filteredSchoolReports, $hasMouFn));
-        usort($mouUploadedSchools, static function (array $a, array $b): int {
+        $sortByNewestMouUpload = static function (array $a, array $b): int {
             $tA = strtotime((string) ($a['mou_uploaded_at'] ?: $a['updated_at'] ?: $a['created_at'] ?: '1970-01-01')) ?: 0;
             $tB = strtotime((string) ($b['mou_uploaded_at'] ?: $b['updated_at'] ?: $b['created_at'] ?: '1970-01-01')) ?: 0;
-            return $tB <=> $tA;
-        });
+            if ($tB !== $tA) {
+                return $tB <=> $tA;
+            }
+            return ((int) ($b['id'] ?? 0)) <=> ((int) ($a['id'] ?? 0));
+        };
+        $mouUploadedSchools = array_values(array_filter($filteredSchoolReports, $hasMouFn));
+        usort($mouUploadedSchools, $sortByNewestMouUpload);
         $mouUploadedCount = count($mouUploadedSchools);
         $mouPendingNotificationSchools = array_values(array_filter(
             $mouUploadedSchools,
@@ -5393,7 +5397,7 @@ class EventSuite extends BaseController
         // Filter khusus Dokumen MoU & Status BJS
         $selectedMouFilter = trim((string) ($this->request->getGet('mou_filter') ?? ''));
         if ($selectedMouFilter === 'uploaded') {
-            $filteredSchoolReports = array_values(array_filter($filteredSchoolReports, $hasMouFn));
+            $filteredSchoolReports = $mouUploadedSchools;
         } elseif ($selectedMouFilter === 'revision') {
             $filteredSchoolReports = array_values(array_filter(
                 $filteredSchoolReports,
@@ -5419,15 +5423,13 @@ class EventSuite extends BaseController
         } elseif ($selectedSort === 'name_desc') {
             usort($filteredSchoolReports, fn($a, $b) => strcasecmp((string) ($b['school_name'] ?? ''), (string) ($a['school_name'] ?? '')));
         } elseif ($selectedSort === 'mou_uploaded') {
-            usort($filteredSchoolReports, static function (array $a, array $b) use ($hasMouFn): int {
+            usort($filteredSchoolReports, static function (array $a, array $b) use ($hasMouFn, $sortByNewestMouUpload): int {
                 $aHas = $hasMouFn($a) ? 1 : 0;
                 $bHas = $hasMouFn($b) ? 1 : 0;
                 if ($bHas !== $aHas) {
                     return $bHas <=> $aHas;
                 }
-                $tA = strtotime((string) ($a['mou_uploaded_at'] ?: $a['updated_at'] ?: $a['created_at'] ?: '1970-01-01')) ?: 0;
-                $tB = strtotime((string) ($b['mou_uploaded_at'] ?: $b['updated_at'] ?: $b['created_at'] ?: '1970-01-01')) ?: 0;
-                return $tB <=> $tA;
+                return $sortByNewestMouUpload($a, $b);
             });
         }
 
