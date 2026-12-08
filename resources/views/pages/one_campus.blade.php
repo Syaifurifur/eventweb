@@ -111,6 +111,13 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                class="<?= $selectedProgram === 'all' ? 'primary-button compact-button' : 'ghost-button compact-button' ?>">
                 Semua Rekap
             </a>
+            <?php if (in_array(strtolower(trim((string) session('user.role'))), ['admin sistem', 'super admin', 'superadmin'], true)): ?>
+                <a href="<?= site_url('one-campus/presentation') ?>"
+                   class="ghost-button compact-button"
+                   style="border-color: #1D4ED8; color: #1D4ED8; font-weight: 700;">
+                    &#128202; Laporan 5 KPI + BJS
+                </a>
+            <?php endif; ?>
         </div>
 
         <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">

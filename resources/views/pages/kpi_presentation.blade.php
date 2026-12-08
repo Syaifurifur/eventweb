@@ -1,5 +1,6 @@
 <?php
-$selectedInstitution = $selectedInstitution ?? 'ubsi';
+$viewMode = $viewMode ?? 'report';
+$selectedInstitution = $selectedInstitution ?? ($viewMode === 'report' ? 'all' : 'ubsi');
 $endMonth = $endMonth ?? date('Y-m');
 $institutionCounts = $institutionCounts ?? ['ubsi' => 0, 'unm' => 0, 'cu' => 0, 'all' => 0];
 $brandingAll = $brandingAll ?? [];
@@ -30,12 +31,20 @@ $m0 = $months[0]['short'] ?? 'Bln 1';
 $m1 = $months[1]['short'] ?? 'Bln 2';
 $m2 = $months[2]['short'] ?? 'Bln 3';
 
-$instTabs = [
-    'ubsi' => ['label' => 'UBSI', 'count' => (int) ($institutionCounts['ubsi'] ?? 0), 'brand' => $brandingAll['ubsi'] ?? []],
-    'unm' => ['label' => 'Universitas Nusa Mandiri', 'count' => (int) ($institutionCounts['unm'] ?? 0), 'brand' => $brandingAll['unm'] ?? []],
-    'cu' => ['label' => 'Cyber University', 'count' => (int) ($institutionCounts['cu'] ?? 0), 'brand' => $brandingAll['cu'] ?? []],
-    'all' => ['label' => 'Gabungan 3 Kampus', 'count' => (int) ($institutionCounts['all'] ?? 0), 'brand' => []],
-];
+$instTabs = $viewMode === 'report'
+    ? [
+        'all' => ['label' => 'Gabungan BSI Grup', 'count' => (int) ($institutionCounts['all'] ?? 0), 'brand' => []],
+        'ubsi' => ['label' => 'UBSI', 'count' => (int) ($institutionCounts['ubsi'] ?? 0), 'brand' => $brandingAll['ubsi'] ?? []],
+        'unm' => ['label' => 'Universitas Nusa Mandiri', 'count' => (int) ($institutionCounts['unm'] ?? 0), 'brand' => $brandingAll['unm'] ?? []],
+        'cu' => ['label' => 'Cyber University', 'count' => (int) ($institutionCounts['cu'] ?? 0), 'brand' => $brandingAll['cu'] ?? []],
+    ]
+    : [
+        'ubsi' => ['label' => 'UBSI', 'count' => (int) ($institutionCounts['ubsi'] ?? 0), 'brand' => $brandingAll['ubsi'] ?? []],
+        'unm' => ['label' => 'Universitas Nusa Mandiri', 'count' => (int) ($institutionCounts['unm'] ?? 0), 'brand' => $brandingAll['unm'] ?? []],
+        'cu' => ['label' => 'Cyber University', 'count' => (int) ($institutionCounts['cu'] ?? 0), 'brand' => $brandingAll['cu'] ?? []],
+        'all' => ['label' => 'Gabungan 3 Kampus', 'count' => (int) ($institutionCounts['all'] ?? 0), 'brand' => []],
+    ];
+$fullPeriodRangeLabel = $fullPeriodRangeLabel ?? $periodLabel;
 
 $templateMeta = [
     'executive-navy' => [
@@ -54,35 +63,54 @@ $templateMeta = [
 ?>
 
 <!-- Studio Control Header -->
-<section class="panel" style="margin-bottom: 16px; padding: 16px 20px;">
+<section class="panel kpr-controls-panel" style="margin-bottom: 16px; padding: 16px 20px;">
     <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;">
         <div>
-            <span class="eyebrow">KPI Markom · Presentasi 16:9 (OCTE, OCTH, OCSS, OCFO, OCFS)</span>
-            <h1 style="margin: 2px 0 0 0; font-size: 1.35rem;">Studio Presentasi KPI Markom — 3 Kampus</h1>
+            <span class="eyebrow">KPI Markom · OCTE, OCTH, OCTS/OCSS, OCFO, OCFS &amp; Aktivasi BJS</span>
+            <h1 style="margin: 2px 0 0 0; font-size: 1.35rem;">Laporan &amp; Presentasi KPI Markom — 5 Strategi &amp; Aktivasi BJS</h1>
         </div>
         <form method="get" action="<?= site_url('one-campus/presentation') ?>" style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
-            <input type="hidden" name="institution" value="<?= esc($selectedInstitution) ?>">
+            <input type="hidden" name="view" value="<?= esc($viewMode, 'attr') ?>">
+            <input type="hidden" name="institution" value="<?= esc($selectedInstitution, 'attr') ?>">
             <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 0.84rem; font-weight: 600;">
                 Periode Akhir (3 Bulan):
                 <input class="control" type="month" name="end_month" value="<?= esc($endMonth) ?>" style="width: 165px;">
             </label>
             <button type="submit" class="primary-button compact-button">Terapkan Periode</button>
-            <button type="button" class="ghost-button compact-button" onclick="downloadKpiPptx(this)" style="font-weight: 700; color: #059669; border-color: #6ee7b7;">
-                &#128229; Download PPTX
-            </button>
+            <?php if ($viewMode === 'report'): ?>
+                <button type="button" class="ghost-button compact-button" onclick="window.print()" style="font-weight: 700; color: #1D4ED8; border-color: #93C5FD;">
+                    &#128424; Cetak / PDF
+                </button>
+            <?php else: ?>
+                <button type="button" class="ghost-button compact-button" onclick="downloadKpiPptx(this)" style="font-weight: 700; color: #059669; border-color: #6ee7b7;">
+                    &#128229; Download PPTX
+                </button>
+            <?php endif; ?>
         </form>
     </div>
 
-    <!-- Switcher 3 Kampus + Gabungan -->
+    <!-- Switcher Mode Tampilan + 3 Kampus / Gabungan -->
     <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--border-color, #e2e8f0);">
         <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+            <div style="display: inline-flex; align-items: center; gap: 4px; padding: 3px; border-radius: 9px; background: var(--surface-alt, #f1f5f9); border: 1px solid var(--border-color, #cbd5e1); margin-right: 6px;">
+                <a href="<?= site_url('one-campus/presentation?view=report&institution=' . urlencode($selectedInstitution) . '&end_month=' . urlencode($endMonth)) ?>"
+                   class="<?= $viewMode === 'report' ? 'primary-button compact-button' : 'ghost-button compact-button' ?>"
+                   style="<?= $viewMode === 'report' ? 'background:#0F172A; border-color:#0F172A; color:#fff; font-weight:700;' : 'border-color:transparent; font-weight:600;' ?>">
+                    &#128202; Laporan 5 KPI + Aktivasi BJS
+                </a>
+                <a href="<?= site_url('one-campus/presentation?view=slides&institution=' . urlencode($selectedInstitution) . '&end_month=' . urlencode($endMonth)) ?>"
+                   class="<?= $viewMode === 'slides' ? 'primary-button compact-button' : 'ghost-button compact-button' ?>"
+                   style="<?= $viewMode === 'slides' ? 'background:#0F172A; border-color:#0F172A; color:#fff; font-weight:700;' : 'border-color:transparent; font-weight:600;' ?>">
+                    &#127902; Slide Presentasi 16:9
+                </a>
+            </div>
             <?php foreach ($instTabs as $instKey => $tab): ?>
                 <?php
                 $isActiveTab = $selectedInstitution === $instKey;
                 $tabLogo = (string) ($tab['brand']['logo_url'] ?? '');
-                $tabPrimary = (string) ($tab['brand']['primary_color'] ?? '#2563EB');
+                $tabPrimary = (string) ($tab['brand']['primary_color'] ?? ($instKey === 'all' ? '#0F172A' : '#2563EB'));
                 ?>
-                <a href="<?= site_url('one-campus/presentation?institution=' . $instKey . '&end_month=' . urlencode($endMonth)) ?>"
+                <a href="<?= site_url('one-campus/presentation?view=' . urlencode($viewMode) . '&institution=' . $instKey . '&end_month=' . urlencode($endMonth)) ?>"
                    class="<?= $isActiveTab ? 'primary-button compact-button' : 'ghost-button compact-button' ?>"
                    style="<?= $isActiveTab ? 'background:' . esc($tabPrimary, 'attr') . '; border-color:' . esc($tabPrimary, 'attr') . '; color:#fff; font-weight:700;' : 'font-weight:600;' ?> display:inline-flex; align-items:center; gap:7px;">
                     <?php if ($tabLogo !== ''): ?>
@@ -93,9 +121,11 @@ $templateMeta = [
                 </a>
             <?php endforeach; ?>
         </div>
-        <button type="button" id="toggleBrandingDrawerBtn" class="ghost-button compact-button" onclick="toggleBrandingStudio()" style="font-weight: 700;">
-            🎨 Atur Logo, Warna &amp; Template (<?= esc($editBrand['short_name'] ?? 'Kampus') ?>)
-        </button>
+        <?php if ($viewMode === 'slides'): ?>
+            <button type="button" id="toggleBrandingDrawerBtn" class="ghost-button compact-button" onclick="toggleBrandingStudio()" style="font-weight: 700;">
+                🎨 Atur Logo, Warna &amp; Template (<?= esc($editBrand['short_name'] ?? 'Kampus') ?>)
+            </button>
+        <?php endif; ?>
     </div>
 
     <!-- Pengaturan Logo, Warna (Otomatis dari Logo / Kustom) & Pilihan 3 Template Presentasi -->
@@ -202,6 +232,9 @@ $templateMeta = [
     </div>
 </section>
 
+<?php if ($viewMode === 'report'): ?>
+    @include('pages.partials.kpi_editorial_report')
+<?php else: ?>
 <!-- 16:9 SLIDE DECK SHELL -->
 <div id="kpiDeckShell"
      class="kpi-deck-shell tpl-<?= esc($initialTemplate) ?>"
@@ -2190,3 +2223,4 @@ async function downloadKpiPptx(btn) {
     .kpi-two-col, .kpi-split-40-60, .kpi-closing-grid { grid-template-columns: 1fr; }
 }
 </style>
+<?php endif; ?>

@@ -5543,9 +5543,17 @@ class EventSuite extends BaseController
             return redirect()->to(site_url('dashboard'))->with('error', 'Fitur Presentasi KPI Markom hanya dapat diakses oleh Super Admin.');
         }
 
-        $selectedInstitution = strtolower(trim((string) ($this->request->getGet('institution') ?? 'ubsi')));
+        $viewMode = strtolower(trim((string) ($this->request->getGet('view') ?? 'report')));
+        if (! in_array($viewMode, ['report', 'slides'], true)) {
+            $viewMode = 'report';
+        }
+
+        $rawInstitution = strtolower(trim((string) ($this->request->getGet('institution') ?? '')));
+        $selectedInstitution = $rawInstitution !== ''
+            ? $rawInstitution
+            : ($viewMode === 'report' ? 'all' : 'ubsi');
         if (! in_array($selectedInstitution, ['ubsi', 'unm', 'cu', 'all'], true)) {
-            $selectedInstitution = 'ubsi';
+            $selectedInstitution = $viewMode === 'report' ? 'all' : 'ubsi';
         }
 
         $endMonth = trim((string) ($this->request->getGet('end_month') ?? date('Y-m')));
@@ -5553,20 +5561,31 @@ class EventSuite extends BaseController
             $endMonth = date('Y-m');
         }
 
+        $fullMonthNames = [
+            1 => 'Januari', 2 => 'Februari', 3 => 'Maret', 4 => 'April',
+            5 => 'Mei', 6 => 'Juni', 7 => 'Juli', 8 => 'Agustus',
+            9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember',
+        ];
         $endDate = \DateTimeImmutable::createFromFormat('Y-m-d', $endMonth . '-01') ?: new \DateTimeImmutable(date('Y-m-01'));
         $months = [];
         $monthKeys = [];
         for ($offset = 2; $offset >= 0; $offset--) {
             $mDate = $endDate->modify('-' . $offset . ' months');
             $ym = $mDate->format('Y-m');
+            $mNum = (int) $mDate->format('n');
             $monthKeys[] = $ym;
             $months[] = [
                 'ym' => $ym,
+                'year' => $mDate->format('Y'),
                 'short' => $this->kpiPresentationIndonesianMonthLabel($mDate, false),
                 'label' => $this->kpiPresentationIndonesianMonthLabel($mDate, true),
+                'full' => $fullMonthNames[$mNum] ?? $mDate->format('F'),
             ];
         }
         $periodRangeLabel = $months[0]['short'] . ' – ' . $months[2]['label'];
+        $fullPeriodRangeLabel = $months[0]['year'] === $months[2]['year']
+            ? ($months[0]['full'] . ' – ' . $months[2]['full'] . ' ' . $months[2]['year'])
+            : ($months[0]['full'] . ' ' . $months[0]['year'] . ' – ' . $months[2]['full'] . ' ' . $months[2]['year']);
 
         $brandingAll = $this->kpiPresentationBranding();
         $activeBrandKey = $selectedInstitution === 'all' ? 'ubsi' : $selectedInstitution;
@@ -5607,9 +5626,15 @@ class EventSuite extends BaseController
                 'octh' => [0, 0, 0],
                 'ocss' => [0, 0, 0],
                 'ocss_total' => 0,
+                'mou_uploaded' => 0,
+                'no_mou' => 0,
                 'bjs_active' => 0,
+                'bjs_revised' => 0,
                 'bjs_revision' => 0,
+                'bjs_waiting' => 0,
                 'bjs_pending' => 0,
+                'bjs_monthly_active' => [0, 0, 0],
+                'pmb_total' => 0,
                 'ocfo' => [0, 0, 0],
                 'ocfs' => [0, 0, 0],
                 'items' => [
@@ -5660,12 +5685,30 @@ class EventSuite extends BaseController
             }
 
             $campuses[$cid]['ocss_total']++;
+            $campuses[$cid]['pmb_total'] += (int) ($sch['pmb_count'] ?? 0);
+            $hasMou = trim((string) ($sch['mou_file'] ?? '')) !== '' || trim((string) ($sch['mou_drive_link'] ?? '')) !== '';
+            if ($hasMou) {
+                $campuses[$cid]['mou_uploaded']++;
+            } else {
+                $campuses[$cid]['no_mou']++;
+            }
+
             $bjsStatus = (string) ($sch['bjs_status'] ?? 'Belum Aktif');
             if ($bjsStatus === 'Aktif') {
                 $campuses[$cid]['bjs_active']++;
+                $verifiedYm = substr((string) ($sch['bjs_verified_at'] ?: $sch['updated_at'] ?: $sch['created_at'] ?: ''), 0, 7);
+                if (isset($monthIndexMap[$verifiedYm])) {
+                    $campuses[$cid]['bjs_monthly_active'][(int) $monthIndexMap[$verifiedYm]]++;
+                }
             } elseif ($bjsStatus === 'Perlu Revisi') {
                 $campuses[$cid]['bjs_revision']++;
+            } elseif ($bjsStatus === 'Sudah Direvisi') {
+                $campuses[$cid]['bjs_revised']++;
+                $campuses[$cid]['bjs_pending']++;
             } else {
+                if ($hasMou) {
+                    $campuses[$cid]['bjs_waiting']++;
+                }
                 $campuses[$cid]['bjs_pending']++;
             }
 
@@ -5674,7 +5717,6 @@ class EventSuite extends BaseController
                 $campuses[$cid]['ocss'][(int) $monthIndexMap[$createdYm]]++;
             }
 
-            $hasMou = trim((string) ($sch['mou_file'] ?? '')) !== '' || trim((string) ($sch['mou_drive_link'] ?? '')) !== '';
             $campuses[$cid]['items']['ocss'][] = [
                 'title' => (string) ($sch['school_name'] ?? '-'),
                 'date' => trim((string) ($sch['created_at'] ?? '')) !== '' ? substr((string) $sch['created_at'], 0, 10) : '-',
@@ -5730,6 +5772,7 @@ class EventSuite extends BaseController
             'octe' => [0, 0, 0],
             'octh' => [0, 0, 0],
             'ocss' => [0, 0, 0],
+            'bjs_active' => [0, 0, 0],
             'ocfo' => [0, 0, 0],
             'ocfs' => [0, 0, 0],
         ];
@@ -5737,11 +5780,16 @@ class EventSuite extends BaseController
             'octe' => 0,
             'octh' => 0,
             'ocss' => 0,
+            'mou_uploaded' => 0,
+            'no_mou' => 0,
             'ocfo' => 0,
             'ocfs' => 0,
             'bjs_active' => 0,
+            'bjs_revised' => 0,
             'bjs_revision' => 0,
+            'bjs_waiting' => 0,
             'bjs_pending' => 0,
+            'pmb_total' => 0,
         ];
 
         foreach ($campusList as $cRow) {
@@ -5750,14 +5798,22 @@ class EventSuite extends BaseController
                     $monthlyTotals[$k][$i] += (int) $cRow[$k][$i];
                 }
             }
+            for ($i = 0; $i < 3; $i++) {
+                $monthlyTotals['bjs_active'][$i] += (int) ($cRow['bjs_monthly_active'][$i] ?? 0);
+            }
             $totals['octe'] += array_sum($cRow['octe']);
             $totals['octh'] += array_sum($cRow['octh']);
             $totals['ocss'] += (int) $cRow['ocss_total'];
+            $totals['mou_uploaded'] += (int) ($cRow['mou_uploaded'] ?? 0);
+            $totals['no_mou'] += (int) ($cRow['no_mou'] ?? 0);
             $totals['ocfo'] += array_sum($cRow['ocfo']);
             $totals['ocfs'] += array_sum($cRow['ocfs']);
             $totals['bjs_active'] += (int) $cRow['bjs_active'];
+            $totals['bjs_revised'] += (int) ($cRow['bjs_revised'] ?? 0);
             $totals['bjs_revision'] += (int) $cRow['bjs_revision'];
+            $totals['bjs_waiting'] += (int) ($cRow['bjs_waiting'] ?? 0);
             $totals['bjs_pending'] += (int) $cRow['bjs_pending'];
+            $totals['pmb_total'] += (int) ($cRow['pmb_total'] ?? 0);
         }
 
         $ocssCumulative = [];
@@ -5768,12 +5824,14 @@ class EventSuite extends BaseController
         }
 
         $presentationData = [
+            'viewMode' => $viewMode,
             'institution' => $selectedInstitution,
             'institutionName' => $activeBrand['name'],
             'institutionShort' => $activeBrand['short_name'],
             'subtitle' => $activeBrand['subtitle'],
             'activePmbPeriod' => $activePmbPeriod,
             'periodLabel' => $periodRangeLabel,
+            'fullPeriodRangeLabel' => $fullPeriodRangeLabel,
             'endMonth' => $endDate->format('Y-m'),
             'months' => $months,
             'targets' => [
@@ -5793,13 +5851,15 @@ class EventSuite extends BaseController
         ];
 
         return $this->render('pages/kpi_presentation', [
-            'title' => 'Presentasi KPI Markom (16:9)',
+            'title' => $viewMode === 'report' ? 'Laporan Capaian KPI 5 Strategi & Aktivasi BJS' : 'Presentasi KPI Markom (16:9)',
             'active' => 'one-campus-presentation',
+            'viewMode' => $viewMode,
             'selectedInstitution' => $selectedInstitution,
             'endMonth' => $endDate->format('Y-m'),
             'institutionCounts' => $institutionCounts,
             'brandingAll' => $brandingAll,
             'activeBrand' => $activeBrand,
+            'fullPeriodRangeLabel' => $fullPeriodRangeLabel,
             'presentationData' => $presentationData,
         ]);
     }
