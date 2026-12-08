@@ -12,14 +12,23 @@ $unitCount = count($campusesSortedAlpha);
 $unitDiv = max(1, $unitCount);
 
 $targets = $presentationData['targets'] ?? ['octe' => 2, 'octh' => 2, 'ocss' => 60, 'ocfo' => 5, 'ocfs' => 5];
-$m0Short = (string) ($months[0]['short'] ?? 'Bln 1');
-$m1Short = (string) ($months[1]['short'] ?? 'Bln 2');
-$m2Short = (string) ($months[2]['short'] ?? 'Bln 3');
-$m0Label = (string) ($months[0]['label'] ?? $m0Short);
-$m1Label = (string) ($months[1]['label'] ?? $m1Short);
-$m2Label = (string) ($months[2]['label'] ?? $m2Short);
+$monthsList = is_array($months ?? null) && count($months) > 0
+    ? array_values($months)
+    : [['ym' => date('Y-m'), 'year' => date('Y'), 'short' => date('M'), 'label' => date('M Y'), 'full' => date('F')]];
+$monthCount = count($monthsList);
+$lastIdx = max(0, $monthCount - 1);
+$mFirstShort = (string) ($monthsList[0]['short'] ?? 'Bln 1');
+$mLastShort = (string) ($monthsList[$lastIdx]['short'] ?? 'Bln Akhir');
+$mLastLabel = (string) ($monthsList[$lastIdx]['label'] ?? $mLastShort);
+$rangeShortLabel = $monthCount <= 1 ? $mLastLabel : ($mFirstShort . '–' . $mLastLabel);
 $activePmbPeriod = (string) ($presentationData['activePmbPeriod'] ?? 'Agustus 2026 - September 2027');
 $fullRangeTitle = (string) ($fullPeriodRangeLabel ?? ($presentationData['fullPeriodRangeLabel'] ?? $periodLabel));
+
+$seriesPalette = [
+    '#1D56D8', '#D47316', '#0A7E5C', '#7C3AED',
+    '#0284C7', '#BE185D', '#4D7C0F', '#B45309',
+    '#0F766E', '#4338CA', '#DC2626', '#475569',
+];
 
 $reportScopeTitle = match ($selectedInstitution ?? 'all') {
     'ubsi' => 'UBSI',
@@ -40,18 +49,20 @@ $shortenCampusName = static function (string $name): string {
 $fmtInt = static fn (int $n): string => number_format($n, 0, ',', '.');
 $fmtPct = static fn (int $num, int $den): string => $den > 0 ? number_format(($num / $den) * 100, 1, '.', '') . '%' : '0.0%';
 
-// Precompute target achievement counts per KPI
+// Precompute target achievement counts per KPI dynamically across all loaded months
 $metMonthly = [];
 foreach (['octe', 'octh', 'ocfo', 'ocfs'] as $k) {
     $tgt = (int) ($targets[$k] ?? 2);
-    $c0 = 0; $c1 = 0; $c2 = 0;
+    $perMonthCounts = array_fill(0, $monthCount, 0);
     foreach ($campusesSortedAlpha as $c) {
-        $vals = $c[$k] ?? [0, 0, 0];
-        if ((int) ($vals[0] ?? 0) >= $tgt) { $c0++; }
-        if ((int) ($vals[1] ?? 0) >= $tgt) { $c1++; }
-        if ((int) ($vals[2] ?? 0) >= $tgt) { $c2++; }
+        $vals = $c[$k] ?? [];
+        for ($mIdx = 0; $mIdx < $monthCount; $mIdx++) {
+            if ((int) ($vals[$mIdx] ?? 0) >= $tgt) {
+                $perMonthCounts[$mIdx]++;
+            }
+        }
     }
-    $metMonthly[$k] = [$c0, $c1, $c2];
+    $metMonthly[$k] = $perMonthCounts;
 }
 
 $ocssMetCount = 0;
@@ -108,10 +119,10 @@ $renderEditorialGroupedBarChart = static function (array $config) use ($shortenC
     }
 
     $seriesCount = count($series);
-    $barW = $seriesCount >= 3 ? 16 : 22;
-    $barGap = 3;
+    $barW = $seriesCount >= 7 ? 10 : ($seriesCount >= 4 ? 13 : ($seriesCount >= 3 ? 16 : 22));
+    $barGap = $seriesCount >= 6 ? 2 : 3;
     $groupInnerW = ($seriesCount * $barW) + max(0, $seriesCount - 1) * $barGap;
-    $groupPitch = max(56, $groupInnerW + 26);
+    $groupPitch = max(56, $groupInnerW + ($seriesCount >= 6 ? 18 : 26));
     $padLeft = 42;
     $padRight = 24;
     $padTop = 22;
@@ -242,7 +253,7 @@ $renderEditorialGroupedBarChart = static function (array $config) use ($shortenC
 // Reusable renderer for monthly-target KPI sections (OCTE, OCTH, OCFO, OCFS)
 $renderMonthlyKpiSection = static function (array $cfg) use (
     $campusesSortedAlpha, $unitCount, $targets, $monthlyTotals, $totals, $metMonthly,
-    $m0Short, $m1Short, $m2Short, $m0Label, $m1Label, $m2Label,
+    $monthsList, $monthCount, $lastIdx, $mLastShort, $rangeShortLabel, $seriesPalette,
     $fmtInt, $fmtPct, $topContributorsText, $renderEditorialGroupedBarChart
 ): void {
     $id = $cfg['id'];
@@ -250,37 +261,46 @@ $renderMonthlyKpiSection = static function (array $cfg) use (
     $title = $cfg['title'];
     $unitWord = $cfg['unitWord'];
     $target = (int) ($targets[$key] ?? 2);
-    $total3m = (int) ($totals[$key] ?? 0);
-    $mt = $monthlyTotals[$key] ?? [0, 0, 0];
-    $met = $metMonthly[$key] ?? [0, 0, 0];
+    $totalRange = (int) ($totals[$key] ?? 0);
+    $mt = $monthlyTotals[$key] ?? array_fill(0, $monthCount, 0);
+    $met = $metMonthly[$key] ?? array_fill(0, $monthCount, 0);
+    $metLatest = (int) ($met[$lastIdx] ?? 0);
     $topStr = $topContributorsText(
         $campusesSortedAlpha,
-        static fn (array $c): int => (int) array_sum($c[$key] ?? [0, 0, 0]),
+        static fn (array $c): int => (int) array_sum($c[$key] ?? []),
         $unitWord
     );
 
     $sortedDesc = $campusesSortedAlpha;
     usort($sortedDesc, static function (array $a, array $b) use ($key): int {
-        $sa = array_sum($a[$key] ?? [0, 0, 0]);
-        $sb = array_sum($b[$key] ?? [0, 0, 0]);
+        $sa = array_sum($a[$key] ?? []);
+        $sb = array_sum($b[$key] ?? []);
         if ($sb !== $sa) {
             return $sb <=> $sa;
         }
         return strcasecmp((string) ($a['name'] ?? ''), (string) ($b['name'] ?? ''));
     });
     $topCampus = $sortedDesc[0] ?? null;
-    $topCampusVal = $topCampus ? (int) array_sum($topCampus[$key] ?? [0, 0, 0]) : 0;
+    $topCampusVal = $topCampus ? (int) array_sum($topCampus[$key] ?? []) : 0;
+
+    $monthBreakdownParts = [];
+    $metFooterParts = [];
+    $monthShortList = [];
+    for ($mIdx = 0; $mIdx < $monthCount; $mIdx++) {
+        $mShort = (string) ($monthsList[$mIdx]['short'] ?? ('Bln ' . ($mIdx + 1)));
+        $monthShortList[] = $mShort;
+        $monthBreakdownParts[] = esc($mShort) . ': ' . esc($fmtInt((int) ($mt[$mIdx] ?? 0)));
+        $metFooterParts[] = esc($mShort) . ' ' . esc((string) ((int) ($met[$mIdx] ?? 0)));
+    }
     ?>
     <section class="kpr-section" id="<?= esc($id, 'attr') ?>">
         <h2 class="kpr-h2"><?= esc($title) ?></h2>
         <p class="kpr-lead">
-            Total capaian <strong><?= esc($fmtInt($total3m)) ?> <?= esc($unitWord) ?></strong>
-            sepanjang periode <?= esc($m0Short) ?>–<?= esc($m2Label) ?>
-            (<?= esc($m0Short) ?>: <?= esc($fmtInt((int) ($mt[0] ?? 0))) ?>,
-            <?= esc($m1Short) ?>: <?= esc($fmtInt((int) ($mt[1] ?? 0))) ?>,
-            <?= esc($m2Short) ?>: <?= esc($fmtInt((int) ($mt[2] ?? 0))) ?>).
-            Sebanyak <strong><?= esc((string) $met[2]) ?> dari <?= esc((string) $unitCount) ?> kampus</strong>
-            (<?= esc($fmtPct((int) $met[2], max(1, $unitCount))) ?>) memenuhi target bulanan (&ge; <?= esc((string) $target) ?> <?= esc($unitWord) ?>) pada <?= esc($m2Short) ?><?php if ($topStr !== ''): ?>, dengan kontributor terbesar <?= esc($topStr) ?><?php endif; ?>.
+            Total capaian <strong><?= esc($fmtInt($totalRange)) ?> <?= esc($unitWord) ?></strong>
+            sepanjang periode <?= esc($rangeShortLabel) ?>
+            (<?= implode(', ', $monthBreakdownParts) ?>).
+            Sebanyak <strong><?= esc((string) $metLatest) ?> dari <?= esc((string) $unitCount) ?> kampus</strong>
+            (<?= esc($fmtPct($metLatest, max(1, $unitCount))) ?>) memenuhi target bulanan (&ge; <?= esc((string) $target) ?> <?= esc($unitWord) ?>) pada <?= esc($mLastShort) ?><?php if ($topStr !== ''): ?>, dengan kontributor terbesar <?= esc($topStr) ?><?php endif; ?>.
         </p>
 
         <div class="kpr-table-wrap">
@@ -289,30 +309,32 @@ $renderMonthlyKpiSection = static function (array $cfg) use (
                     <tr>
                         <th style="width: 44px; text-align: right;">No</th>
                         <th style="min-width: 240px;">Nama Kampus</th>
-                        <th class="kpr-num"><?= esc($m0Label) ?></th>
-                        <th class="kpr-num"><?= esc($m1Label) ?></th>
-                        <th class="kpr-num"><?= esc($m2Label) ?></th>
-                        <th class="kpr-num">Total 3 Bln</th>
-                        <th class="kpr-center" style="width: 145px;">Status <?= esc($m2Short) ?></th>
+                        <?php for ($mIdx = 0; $mIdx < $monthCount; $mIdx++): ?>
+                            <th class="kpr-num"><?= esc((string) ($monthsList[$mIdx]['label'] ?? ('Bln ' . ($mIdx + 1)))) ?></th>
+                        <?php endfor; ?>
+                        <th class="kpr-num">Total <?= esc((string) $monthCount) ?> Bln</th>
+                        <th class="kpr-center" style="width: 145px;">Status <?= esc($mLastShort) ?></th>
                     </tr>
                 </thead>
                 <tbody>
                     <?php foreach ($campusesSortedAlpha as $idx => $c): ?>
                         <?php
-                        $vals = $c[$key] ?? [0, 0, 0];
-                        $v0 = (int) ($vals[0] ?? 0);
-                        $v1 = (int) ($vals[1] ?? 0);
-                        $v2 = (int) ($vals[2] ?? 0);
-                        $sum3 = $v0 + $v1 + $v2;
-                        $okLatest = $v2 >= $target;
+                        $vals = $c[$key] ?? [];
+                        $sumRange = 0;
+                        $vLatest = (int) ($vals[$lastIdx] ?? 0);
+                        $okLatest = $vLatest >= $target;
                         ?>
                         <tr>
                             <td class="kpr-mono kpr-num kpr-muted"><?= esc((string) ($idx + 1)) ?></td>
                             <td class="kpr-campus-cell"><?= esc((string) ($c['name'] ?? '-')) ?></td>
-                            <td class="kpr-mono kpr-num <?= $v0 >= $target ? 'kpr-cell-ok' : 'kpr-cell-miss' ?>"><?= esc($fmtInt($v0)) ?></td>
-                            <td class="kpr-mono kpr-num <?= $v1 >= $target ? 'kpr-cell-ok' : 'kpr-cell-miss' ?>"><?= esc($fmtInt($v1)) ?></td>
-                            <td class="kpr-mono kpr-num <?= $v2 >= $target ? 'kpr-cell-ok' : 'kpr-cell-miss' ?>"><?= esc($fmtInt($v2)) ?></td>
-                            <td class="kpr-mono kpr-num kpr-cell-total"><?= esc($fmtInt($sum3)) ?></td>
+                            <?php for ($mIdx = 0; $mIdx < $monthCount; $mIdx++): ?>
+                                <?php
+                                $vm = (int) ($vals[$mIdx] ?? 0);
+                                $sumRange += $vm;
+                                ?>
+                                <td class="kpr-mono kpr-num <?= $vm >= $target ? 'kpr-cell-ok' : 'kpr-cell-miss' ?>"><?= esc($fmtInt($vm)) ?></td>
+                            <?php endfor; ?>
+                            <td class="kpr-mono kpr-num kpr-cell-total"><?= esc($fmtInt($sumRange)) ?></td>
                             <td class="kpr-center">
                                 <span class="kpr-pill <?= $okLatest ? 'kpr-pill-ok' : 'kpr-pill-miss' ?>">
                                     <?= $okLatest ? 'Tercapai' : 'Belum Tercapai' ?>
@@ -324,16 +346,13 @@ $renderMonthlyKpiSection = static function (array $cfg) use (
                 <tfoot>
                     <tr>
                         <td colspan="2">
-                            Total <?= esc((string) $unitCount) ?> Kampus (Capai Target:
-                            <?= esc($m0Short) ?> <?= esc((string) $met[0]) ?> &middot;
-                            <?= esc($m1Short) ?> <?= esc((string) $met[1]) ?> &middot;
-                            <?= esc($m2Short) ?> <?= esc((string) $met[2]) ?>)
+                            Total <?= esc((string) $unitCount) ?> Kampus (Capai Target: <?= implode(' · ', $metFooterParts) ?>)
                         </td>
-                        <td class="kpr-mono kpr-num"><?= esc($fmtInt((int) ($mt[0] ?? 0))) ?></td>
-                        <td class="kpr-mono kpr-num"><?= esc($fmtInt((int) ($mt[1] ?? 0))) ?></td>
-                        <td class="kpr-mono kpr-num"><?= esc($fmtInt((int) ($mt[2] ?? 0))) ?></td>
-                        <td class="kpr-mono kpr-num"><?= esc($fmtInt($total3m)) ?></td>
-                        <td class="kpr-mono kpr-center"><?= esc((string) $met[2]) ?>/<?= esc((string) $unitCount) ?> (<?= esc($fmtPct((int) $met[2], max(1, $unitCount))) ?>)</td>
+                        <?php for ($mIdx = 0; $mIdx < $monthCount; $mIdx++): ?>
+                            <td class="kpr-mono kpr-num"><?= esc($fmtInt((int) ($mt[$mIdx] ?? 0))) ?></td>
+                        <?php endfor; ?>
+                        <td class="kpr-mono kpr-num"><?= esc($fmtInt($totalRange)) ?></td>
+                        <td class="kpr-mono kpr-center"><?= esc((string) $metLatest) ?>/<?= esc((string) $unitCount) ?> (<?= esc($fmtPct($metLatest, max(1, $unitCount))) ?>)</td>
                     </tr>
                 </tfoot>
             </table>
@@ -341,20 +360,26 @@ $renderMonthlyKpiSection = static function (array $cfg) use (
 
         <?php
         $chartHeadline = $topCampusVal > 0
-            ? (($cfg['chartHeadlinePrefix'] ?? strtoupper($key) . ': ') . ($topCampus ? preg_replace('/^(UBSI|UNM)\s+KAMPUS\s+/i', '$1 ', (string) $topCampus['name']) : '-') . ' memimpin dengan ' . $fmtInt($topCampusVal) . ' ' . $unitWord . ', sementara ' . $met[2] . '/' . $unitCount . ' kampus penuhi target ' . $m2Short)
-            : ('Belum ada realisasi ' . strtoupper($key) . ' pada periode ' . $m0Short . '–' . $m2Label);
+            ? (($cfg['chartHeadlinePrefix'] ?? strtoupper($key) . ': ') . ($topCampus ? preg_replace('/^(UBSI|UNM)\s+KAMPUS\s+/i', '$1 ', (string) $topCampus['name']) : '-') . ' memimpin dengan ' . $fmtInt($topCampusVal) . ' ' . $unitWord . ', sementara ' . $metLatest . '/' . $unitCount . ' kampus penuhi target ' . $mLastShort)
+            : ('Belum ada realisasi ' . strtoupper($key) . ' pada periode ' . $rangeShortLabel);
+
+        $chartSeries = [];
+        for ($mIdx = 0; $mIdx < $monthCount; $mIdx++) {
+            $idxCapture = $mIdx;
+            $chartSeries[] = [
+                'label' => (string) ($monthsList[$mIdx]['label'] ?? ('Bln ' . ($mIdx + 1))),
+                'color' => $seriesPalette[$mIdx % count($seriesPalette)],
+                'value' => static fn (array $r): int => (int) ($r[$key][$idxCapture] ?? 0),
+            ];
+        }
 
         $renderEditorialGroupedBarChart([
             'headline' => $chartHeadline,
             'items' => $sortedDesc,
-            'series' => [
-                ['label' => $m0Label, 'color' => '#1D56D8', 'value' => static fn (array $r): int => (int) (($r[$key][0] ?? 0))],
-                ['label' => $m1Label, 'color' => '#D47316', 'value' => static fn (array $r): int => (int) (($r[$key][1] ?? 0))],
-                ['label' => $m2Label, 'color' => '#0A7E5C', 'value' => static fn (array $r): int => (int) (($r[$key][2] ?? 0))],
-            ],
+            'series' => $chartSeries,
             'target' => $target,
             'targetLabel' => 'Target Bulanan: ' . $target,
-            'caption' => 'Satuan: ' . $unitWord . ' per bulan · Menampilkan seluruh ' . $unitCount . ' kampus dalam 1 bagan mendatar (geser ke samping untuk melihat seluruh kampus). Angka di atas setiap batang menunjukkan realisasi ' . $m0Short . ', ' . $m1Short . ', dan ' . $m2Label . '; garis merah putus-putus menandai target bulanan (' . $target . ').',
+            'caption' => 'Satuan: ' . $unitWord . ' per bulan · Menampilkan seluruh ' . $unitCount . ' kampus dalam 1 bagan mendatar (geser ke samping untuk melihat seluruh kampus). Angka di atas setiap batang menunjukkan realisasi (' . implode(', ', $monthShortList) . '); garis merah putus-putus menandai target bulanan (' . $target . ').',
         ]);
         ?>
     </section>
@@ -382,12 +407,12 @@ $renderMonthlyKpiSection = static function (array $cfg) use (
             <div class="kpr-scorecard-item">
                 <div class="kpr-score-val"><?= esc($fmtInt((int) ($totals['octe'] ?? 0))) ?></div>
                 <div class="kpr-score-lbl">OCTE (Two Event)</div>
-                <div class="kpr-score-meta">Target <?= esc((string) ($targets['octe'] ?? 2)) ?>/bln &middot; <?= esc((string) $metMonthly['octe'][2]) ?>/<?= esc((string) $unitCount) ?> capai <?= esc($m2Short) ?></div>
+                <div class="kpr-score-meta">Target <?= esc((string) ($targets['octe'] ?? 2)) ?>/bln &middot; <?= esc((string) ($metMonthly['octe'][$lastIdx] ?? 0)) ?>/<?= esc((string) $unitCount) ?> capai <?= esc($mLastShort) ?></div>
             </div>
             <div class="kpr-scorecard-item">
                 <div class="kpr-score-val"><?= esc($fmtInt((int) ($totals['octh'] ?? 0))) ?></div>
                 <div class="kpr-score-lbl">OCTH (Two Hangout)</div>
-                <div class="kpr-score-meta">Target <?= esc((string) ($targets['octh'] ?? 2)) ?>/bln &middot; <?= esc((string) $metMonthly['octh'][2]) ?>/<?= esc((string) $unitCount) ?> capai <?= esc($m2Short) ?></div>
+                <div class="kpr-score-meta">Target <?= esc((string) ($targets['octh'] ?? 2)) ?>/bln &middot; <?= esc((string) ($metMonthly['octh'][$lastIdx] ?? 0)) ?>/<?= esc((string) $unitCount) ?> capai <?= esc($mLastShort) ?></div>
             </div>
             <div class="kpr-scorecard-item">
                 <div class="kpr-score-val"><?= esc($fmtInt($totalOcssMitra)) ?></div>
@@ -397,12 +422,12 @@ $renderMonthlyKpiSection = static function (array $cfg) use (
             <div class="kpr-scorecard-item">
                 <div class="kpr-score-val"><?= esc($fmtInt((int) ($totals['ocfo'] ?? 0))) ?></div>
                 <div class="kpr-score-lbl">OCFO (Five OJT)</div>
-                <div class="kpr-score-meta">Target <?= esc((string) ($targets['ocfo'] ?? 5)) ?>/bln &middot; <?= esc((string) $metMonthly['ocfo'][2]) ?>/<?= esc((string) $unitCount) ?> capai <?= esc($m2Short) ?></div>
+                <div class="kpr-score-meta">Target <?= esc((string) ($targets['ocfo'] ?? 5)) ?>/bln &middot; <?= esc((string) ($metMonthly['ocfo'][$lastIdx] ?? 0)) ?>/<?= esc((string) $unitCount) ?> capai <?= esc($mLastShort) ?></div>
             </div>
             <div class="kpr-scorecard-item">
                 <div class="kpr-score-val"><?= esc($fmtInt((int) ($totals['ocfs'] ?? 0))) ?></div>
                 <div class="kpr-score-lbl">OCFS (Five Spanduk)</div>
-                <div class="kpr-score-meta">Target <?= esc((string) ($targets['ocfs'] ?? 5)) ?>/bln &middot; <?= esc((string) $metMonthly['ocfs'][2]) ?>/<?= esc((string) $unitCount) ?> capai <?= esc($m2Short) ?></div>
+                <div class="kpr-score-meta">Target <?= esc((string) ($targets['ocfs'] ?? 5)) ?>/bln &middot; <?= esc((string) ($metMonthly['ocfs'][$lastIdx] ?? 0)) ?>/<?= esc((string) $unitCount) ?> capai <?= esc($mLastShort) ?></div>
             </div>
             <div class="kpr-scorecard-item">
                 <div class="kpr-score-val kpr-score-val-emerald"><?= esc($fmtInt($totalBjsActive)) ?></div>
@@ -446,7 +471,7 @@ $renderMonthlyKpiSection = static function (array $cfg) use (
         <!-- 3. OCTS / OCSS (Sixty School) -->
         <?php
         $ocssTarget = (int) ($targets['ocss'] ?? 60);
-        $ocssMt = $monthlyTotals['ocss'] ?? [0, 0, 0];
+        $ocssMt = $monthlyTotals['ocss'] ?? array_fill(0, $monthCount, 0);
         $ocssDesc = $campusesSortedAlpha;
         usort($ocssDesc, static function (array $a, array $b): int {
             $sa = (int) ($a['ocss_total'] ?? 0);
@@ -457,15 +482,17 @@ $renderMonthlyKpiSection = static function (array $cfg) use (
             return ((int) ($b['bjs_active'] ?? 0)) <=> ((int) ($a['bjs_active'] ?? 0));
         });
         $ocssTopStr = $topContributorsText($campusesSortedAlpha, static fn (array $c): int => (int) ($c['ocss_total'] ?? 0), 'sekolah');
+        $ocssInputParts = [];
+        for ($mIdx = 0; $mIdx < $monthCount; $mIdx++) {
+            $ocssInputParts[] = esc((string) ($monthsList[$mIdx]['short'] ?? ('Bln ' . ($mIdx + 1)))) . ': ' . esc($fmtInt((int) ($ocssMt[$mIdx] ?? 0)));
+        }
         ?>
         <section class="kpr-section" id="kpi-octs">
             <h2 class="kpr-h2">One Campus Sixty School (OCTS / OCSS) &mdash; Target <?= esc((string) $ocssTarget) ?> Sekolah Mitra</h2>
             <p class="kpr-lead">
                 Pada klaster aktif (<strong><?= esc($activePmbPeriod) ?></strong>), tercatat total
                 <strong><?= esc($fmtInt($totalOcssMitra)) ?> sekolah mitra</strong> dari <?= esc((string) $unitCount) ?> kampus
-                (input periode <?= esc($m0Short) ?>: <?= esc($fmtInt((int) ($ocssMt[0] ?? 0))) ?>,
-                <?= esc($m1Short) ?>: <?= esc($fmtInt((int) ($ocssMt[1] ?? 0))) ?>,
-                <?= esc($m2Short) ?>: <?= esc($fmtInt((int) ($ocssMt[2] ?? 0))) ?>).
+                (input periode <?= implode(', ', $ocssInputParts) ?>).
                 Sebanyak <strong><?= esc((string) $ocssMetCount) ?> dari <?= esc((string) $unitCount) ?> kampus</strong>
                 (<?= esc($fmtPct($ocssMetCount, $unitDiv)) ?>) telah mencapai target &ge; <?= esc((string) $ocssTarget) ?> sekolah,
                 dengan <strong><?= esc($fmtInt($totalBjsActive)) ?> sekolah terverifikasi BJS Aktif</strong><?php if ($ocssTopStr !== ''): ?>; kontributor utama <?= esc($ocssTopStr) ?><?php endif; ?>.
@@ -477,9 +504,9 @@ $renderMonthlyKpiSection = static function (array $cfg) use (
                         <tr>
                             <th style="width: 44px; text-align: right;">No</th>
                             <th style="min-width: 240px;">Nama Kampus</th>
-                            <th class="kpr-num">Input <?= esc($m0Short) ?></th>
-                            <th class="kpr-num">Input <?= esc($m1Short) ?></th>
-                            <th class="kpr-num">Input <?= esc($m2Short) ?></th>
+                            <?php for ($mIdx = 0; $mIdx < $monthCount; $mIdx++): ?>
+                                <th class="kpr-num">Input <?= esc((string) ($monthsList[$mIdx]['short'] ?? ('Bln ' . ($mIdx + 1)))) ?></th>
+                            <?php endfor; ?>
                             <th class="kpr-num">Total Mitra</th>
                             <th class="kpr-num">Verif. BJS</th>
                             <th class="kpr-center" style="width: 145px;">Status Target</th>
@@ -488,10 +515,7 @@ $renderMonthlyKpiSection = static function (array $cfg) use (
                     <tbody>
                         <?php foreach ($campusesSortedAlpha as $idx => $c): ?>
                             <?php
-                            $vals = $c['ocss'] ?? [0, 0, 0];
-                            $i0 = (int) ($vals[0] ?? 0);
-                            $i1 = (int) ($vals[1] ?? 0);
-                            $i2 = (int) ($vals[2] ?? 0);
+                            $vals = $c['ocss'] ?? [];
                             $totMitra = (int) ($c['ocss_total'] ?? 0);
                             $bjsAct = (int) ($c['bjs_active'] ?? 0);
                             $okTarget = $totMitra >= $ocssTarget;
@@ -499,9 +523,10 @@ $renderMonthlyKpiSection = static function (array $cfg) use (
                             <tr>
                                 <td class="kpr-mono kpr-num kpr-muted"><?= esc((string) ($idx + 1)) ?></td>
                                 <td class="kpr-campus-cell"><?= esc((string) ($c['name'] ?? '-')) ?></td>
-                                <td class="kpr-mono kpr-num"><?= esc($fmtInt($i0)) ?></td>
-                                <td class="kpr-mono kpr-num"><?= esc($fmtInt($i1)) ?></td>
-                                <td class="kpr-mono kpr-num <?= $okTarget ? 'kpr-cell-ok' : 'kpr-cell-miss' ?>"><?= esc($fmtInt($i2)) ?></td>
+                                <?php for ($mIdx = 0; $mIdx < $monthCount; $mIdx++): ?>
+                                    <?php $vi = (int) ($vals[$mIdx] ?? 0); ?>
+                                    <td class="kpr-mono kpr-num <?= ($mIdx === $lastIdx) ? ($okTarget ? 'kpr-cell-ok' : 'kpr-cell-miss') : '' ?>"><?= esc($fmtInt($vi)) ?></td>
+                                <?php endfor; ?>
                                 <td class="kpr-mono kpr-num <?= $okTarget ? 'kpr-cell-ok' : 'kpr-cell-miss' ?>"><?= esc($fmtInt($totMitra)) ?></td>
                                 <td class="kpr-mono kpr-num <?= $bjsAct > 0 ? 'kpr-cell-ok' : 'kpr-cell-miss' ?>"><?= esc($fmtInt($bjsAct)) ?></td>
                                 <td class="kpr-center">
@@ -517,9 +542,9 @@ $renderMonthlyKpiSection = static function (array $cfg) use (
                             <td colspan="2">
                                 Total <?= esc((string) $unitCount) ?> Kampus (Capai Target &ge;<?= esc((string) $ocssTarget) ?>: <?= esc((string) $ocssMetCount) ?>/<?= esc((string) $unitCount) ?> &middot; BJS Aktif: <?= esc($fmtInt($totalBjsActive)) ?>/<?= esc($fmtInt($totalOcssMitra)) ?>)
                             </td>
-                            <td class="kpr-mono kpr-num"><?= esc($fmtInt((int) ($ocssMt[0] ?? 0))) ?></td>
-                            <td class="kpr-mono kpr-num"><?= esc($fmtInt((int) ($ocssMt[1] ?? 0))) ?></td>
-                            <td class="kpr-mono kpr-num"><?= esc($fmtInt((int) ($ocssMt[2] ?? 0))) ?></td>
+                            <?php for ($mIdx = 0; $mIdx < $monthCount; $mIdx++): ?>
+                                <td class="kpr-mono kpr-num"><?= esc($fmtInt((int) ($ocssMt[$mIdx] ?? 0))) ?></td>
+                            <?php endfor; ?>
                             <td class="kpr-mono kpr-num"><?= esc($fmtInt($totalOcssMitra)) ?></td>
                             <td class="kpr-mono kpr-num"><?= esc($fmtInt($totalBjsActive)) ?></td>
                             <td class="kpr-mono kpr-center"><?= esc((string) $ocssMetCount) ?>/<?= esc((string) $unitCount) ?> (<?= esc($fmtPct($ocssMetCount, $unitDiv)) ?>)</td>

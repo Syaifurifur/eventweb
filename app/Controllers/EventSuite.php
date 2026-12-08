@@ -5543,22 +5543,39 @@ class EventSuite extends BaseController
             return redirect()->to(site_url('dashboard'))->with('error', 'Fitur Presentasi KPI Markom hanya dapat diakses oleh Super Admin.');
         }
 
-        $viewMode = strtolower(trim((string) ($this->request->getGet('view') ?? 'report')));
+        $rawView = strtolower(trim((string) ($this->request->getGet('view') ?? '')));
+        $reqPath = trim((string) request()->path(), '/');
+        $viewMode = $rawView !== '' ? $rawView : ($reqPath === 'one-campus/report' ? 'report' : 'slides');
         if (! in_array($viewMode, ['report', 'slides'], true)) {
-            $viewMode = 'report';
+            $viewMode = 'slides';
         }
 
         $rawInstitution = strtolower(trim((string) ($this->request->getGet('institution') ?? '')));
-        $selectedInstitution = $rawInstitution !== ''
-            ? $rawInstitution
-            : ($viewMode === 'report' ? 'all' : 'ubsi');
+        $selectedInstitution = $rawInstitution !== '' ? $rawInstitution : 'all';
         if (! in_array($selectedInstitution, ['ubsi', 'unm', 'cu', 'all'], true)) {
-            $selectedInstitution = $viewMode === 'report' ? 'all' : 'ubsi';
+            $selectedInstitution = 'all';
         }
 
         $endMonth = trim((string) ($this->request->getGet('end_month') ?? date('Y-m')));
         if (preg_match('/^\d{4}-\d{2}$/', $endMonth) !== 1) {
             $endMonth = date('Y-m');
+        }
+        $endDate = \DateTimeImmutable::createFromFormat('Y-m-d', $endMonth . '-01') ?: new \DateTimeImmutable(date('Y-m-01'));
+
+        $startMonth = trim((string) ($this->request->getGet('start_month') ?? ''));
+        if (preg_match('/^\d{4}-\d{2}$/', $startMonth) !== 1) {
+            $startMonth = $endDate->modify('-2 months')->format('Y-m');
+        }
+        $startDate = \DateTimeImmutable::createFromFormat('Y-m-d', $startMonth . '-01') ?: $endDate->modify('-2 months');
+
+        if ($startDate > $endDate) {
+            [$startDate, $endDate] = [$endDate, $startDate];
+        }
+
+        $diff = $startDate->diff($endDate);
+        $totalSpanned = ((int) $diff->y * 12) + (int) $diff->m + 1;
+        if ($totalSpanned > 12) {
+            $startDate = $endDate->modify('-11 months');
         }
 
         $fullMonthNames = [
@@ -5566,26 +5583,38 @@ class EventSuite extends BaseController
             5 => 'Mei', 6 => 'Juni', 7 => 'Juli', 8 => 'Agustus',
             9 => 'September', 10 => 'Oktober', 11 => 'November', 12 => 'Desember',
         ];
-        $endDate = \DateTimeImmutable::createFromFormat('Y-m-d', $endMonth . '-01') ?: new \DateTimeImmutable(date('Y-m-01'));
+
         $months = [];
         $monthKeys = [];
-        for ($offset = 2; $offset >= 0; $offset--) {
-            $mDate = $endDate->modify('-' . $offset . ' months');
-            $ym = $mDate->format('Y-m');
-            $mNum = (int) $mDate->format('n');
+        $cursor = $startDate;
+        while ($cursor <= $endDate && count($months) < 12) {
+            $ym = $cursor->format('Y-m');
+            $mNum = (int) $cursor->format('n');
             $monthKeys[] = $ym;
             $months[] = [
                 'ym' => $ym,
-                'year' => $mDate->format('Y'),
-                'short' => $this->kpiPresentationIndonesianMonthLabel($mDate, false),
-                'label' => $this->kpiPresentationIndonesianMonthLabel($mDate, true),
-                'full' => $fullMonthNames[$mNum] ?? $mDate->format('F'),
+                'year' => $cursor->format('Y'),
+                'short' => $this->kpiPresentationIndonesianMonthLabel($cursor, false),
+                'label' => $this->kpiPresentationIndonesianMonthLabel($cursor, true),
+                'full' => $fullMonthNames[$mNum] ?? $cursor->format('F'),
             ];
+            $cursor = $cursor->modify('+1 month');
         }
-        $periodRangeLabel = $months[0]['short'] . ' – ' . $months[2]['label'];
-        $fullPeriodRangeLabel = $months[0]['year'] === $months[2]['year']
-            ? ($months[0]['full'] . ' – ' . $months[2]['full'] . ' ' . $months[2]['year'])
-            : ($months[0]['full'] . ' ' . $months[0]['year'] . ' – ' . $months[2]['full'] . ' ' . $months[2]['year']);
+
+        $monthCount = count($months);
+        $lastMonthIdx = max(0, $monthCount - 1);
+
+        if ($monthCount <= 1) {
+            $periodRangeLabel = $months[0]['label'] ?? $endDate->format('M Y');
+            $fullPeriodRangeLabel = ($months[0]['full'] ?? $endDate->format('F')) . ' ' . ($months[0]['year'] ?? $endDate->format('Y'));
+        } else {
+            $periodRangeLabel = $months[0]['year'] === $months[$lastMonthIdx]['year']
+                ? ($months[0]['short'] . ' – ' . $months[$lastMonthIdx]['label'])
+                : ($months[0]['label'] . ' – ' . $months[$lastMonthIdx]['label']);
+            $fullPeriodRangeLabel = $months[0]['year'] === $months[$lastMonthIdx]['year']
+                ? ($months[0]['full'] . ' – ' . $months[$lastMonthIdx]['full'] . ' ' . $months[$lastMonthIdx]['year'])
+                : ($months[0]['full'] . ' ' . $months[0]['year'] . ' – ' . $months[$lastMonthIdx]['full'] . ' ' . $months[$lastMonthIdx]['year']);
+        }
 
         $brandingAll = $this->kpiPresentationBranding();
         $activeBrandKey = $selectedInstitution === 'all' ? 'ubsi' : $selectedInstitution;
@@ -5622,9 +5651,9 @@ class EventSuite extends BaseController
                 'id' => $cid,
                 'name' => (string) ($campus['name'] ?? 'Tanpa Kampus'),
                 'institution' => $instKey,
-                'octe' => [0, 0, 0],
-                'octh' => [0, 0, 0],
-                'ocss' => [0, 0, 0],
+                'octe' => array_fill(0, $monthCount, 0),
+                'octh' => array_fill(0, $monthCount, 0),
+                'ocss' => array_fill(0, $monthCount, 0),
                 'ocss_total' => 0,
                 'mou_uploaded' => 0,
                 'no_mou' => 0,
@@ -5633,16 +5662,17 @@ class EventSuite extends BaseController
                 'bjs_revision' => 0,
                 'bjs_waiting' => 0,
                 'bjs_pending' => 0,
-                'bjs_monthly_active' => [0, 0, 0],
+                'bjs_monthly_active' => array_fill(0, $monthCount, 0),
                 'pmb_total' => 0,
-                'ocfo' => [0, 0, 0],
-                'ocfs' => [0, 0, 0],
+                'ocfo' => array_fill(0, $monthCount, 0),
+                'ocfs' => array_fill(0, $monthCount, 0),
                 'items' => [
                     'octe' => [],
                     'octh' => [],
                     'ocss' => [],
                     'ocfo' => [],
                     'ocfs' => [],
+                    'bjs' => [],
                 ],
             ];
         }
@@ -5723,6 +5753,14 @@ class EventSuite extends BaseController
                 'doc_info' => ($hasMou ? 'MoU Ada' : 'Belum MoU') . ' · PMB ' . ((int) ($sch['pmb_count'] ?? 0)),
                 'status' => $bjsStatus,
             ];
+
+            $bjsDateRaw = (string) ($sch['bjs_verified_at'] ?: $sch['updated_at'] ?: $sch['created_at'] ?: '');
+            $campuses[$cid]['items']['bjs'][] = [
+                'title' => (string) ($sch['school_name'] ?? '-'),
+                'date' => trim($bjsDateRaw) !== '' ? substr($bjsDateRaw, 0, 10) : '-',
+                'doc_info' => ($hasMou ? 'MoU Ada' : 'Belum MoU') . ' · PMB ' . ((int) ($sch['pmb_count'] ?? 0)),
+                'status' => $bjsStatus,
+            ];
         }
 
         $allOjtReports = (new OneCampusOjtReportModel())->withCampus()->orderBy('created_at', 'DESC')->findAll();
@@ -5769,12 +5807,12 @@ class EventSuite extends BaseController
 
         $campusList = array_values($campuses);
         $monthlyTotals = [
-            'octe' => [0, 0, 0],
-            'octh' => [0, 0, 0],
-            'ocss' => [0, 0, 0],
-            'bjs_active' => [0, 0, 0],
-            'ocfo' => [0, 0, 0],
-            'ocfs' => [0, 0, 0],
+            'octe' => array_fill(0, $monthCount, 0),
+            'octh' => array_fill(0, $monthCount, 0),
+            'ocss' => array_fill(0, $monthCount, 0),
+            'bjs_active' => array_fill(0, $monthCount, 0),
+            'ocfo' => array_fill(0, $monthCount, 0),
+            'ocfs' => array_fill(0, $monthCount, 0),
         ];
         $totals = [
             'octe' => 0,
@@ -5794,11 +5832,11 @@ class EventSuite extends BaseController
 
         foreach ($campusList as $cRow) {
             foreach (['octe', 'octh', 'ocss', 'ocfo', 'ocfs'] as $k) {
-                for ($i = 0; $i < 3; $i++) {
-                    $monthlyTotals[$k][$i] += (int) $cRow[$k][$i];
+                for ($i = 0; $i < $monthCount; $i++) {
+                    $monthlyTotals[$k][$i] += (int) ($cRow[$k][$i] ?? 0);
                 }
             }
-            for ($i = 0; $i < 3; $i++) {
+            for ($i = 0; $i < $monthCount; $i++) {
                 $monthlyTotals['bjs_active'][$i] += (int) ($cRow['bjs_monthly_active'][$i] ?? 0);
             }
             $totals['octe'] += array_sum($cRow['octe']);
@@ -5818,8 +5856,8 @@ class EventSuite extends BaseController
 
         $ocssCumulative = [];
         $runningOcss = 0;
-        for ($i = 0; $i < 3; $i++) {
-            $runningOcss += $monthlyTotals['ocss'][$i];
+        for ($i = 0; $i < $monthCount; $i++) {
+            $runningOcss += (int) ($monthlyTotals['ocss'][$i] ?? 0);
             $ocssCumulative[] = $runningOcss;
         }
 
@@ -5832,7 +5870,9 @@ class EventSuite extends BaseController
             'activePmbPeriod' => $activePmbPeriod,
             'periodLabel' => $periodRangeLabel,
             'fullPeriodRangeLabel' => $fullPeriodRangeLabel,
+            'startMonth' => $startDate->format('Y-m'),
             'endMonth' => $endDate->format('Y-m'),
+            'monthCount' => $monthCount,
             'months' => $months,
             'targets' => [
                 'octe' => 2,
@@ -5855,7 +5895,9 @@ class EventSuite extends BaseController
             'active' => 'one-campus-presentation',
             'viewMode' => $viewMode,
             'selectedInstitution' => $selectedInstitution,
+            'startMonth' => $startDate->format('Y-m'),
             'endMonth' => $endDate->format('Y-m'),
+            'monthCount' => $monthCount,
             'institutionCounts' => $institutionCounts,
             'brandingAll' => $brandingAll,
             'activeBrand' => $activeBrand,
@@ -5879,6 +5921,19 @@ class EventSuite extends BaseController
         if (preg_match('/^\d{4}-\d{2}$/', $endMonth) !== 1) {
             $endMonth = date('Y-m');
         }
+        $startMonth = trim((string) ($this->request->getPost('start_month') ?? ''));
+        if (preg_match('/^\d{4}-\d{2}$/', $startMonth) !== 1) {
+            $tmpEnd = \DateTimeImmutable::createFromFormat('Y-m-d', $endMonth . '-01') ?: new \DateTimeImmutable(date('Y-m-01'));
+            $startMonth = $tmpEnd->modify('-2 months')->format('Y-m');
+        }
+        $postView = strtolower(trim((string) ($this->request->getPost('view') ?? 'slides')));
+        if (! in_array($postView, ['report', 'slides'], true)) {
+            $postView = 'slides';
+        }
+        $brandingRedirectQuery = 'one-campus/presentation?view=' . urlencode($postView)
+            . '&institution=' . urlencode($institution)
+            . '&start_month=' . urlencode($startMonth)
+            . '&end_month=' . urlencode($endMonth);
 
         $raw = \App\Models\SystemSettingModel::getSetting('kpi_presentation_branding_json', '{}');
         $stored = json_decode((string) $raw, true);
@@ -5922,11 +5977,11 @@ class EventSuite extends BaseController
         if ($uploadedLogo && $uploadedLogo->isValid() && ! $uploadedLogo->hasMoved()) {
             $ext = strtolower($uploadedLogo->getClientExtension() ?: pathinfo($uploadedLogo->getClientName(), PATHINFO_EXTENSION));
             if (! in_array($ext, ['png', 'jpg', 'jpeg', 'webp', 'svg'], true)) {
-                return redirect()->to(site_url('one-campus/presentation?institution=' . $institution . '&end_month=' . urlencode($endMonth)))
+                return redirect()->to(site_url($brandingRedirectQuery))
                     ->with('error', 'Format logo harus PNG, JPG, WEBP, atau SVG.');
             }
             if ((int) $uploadedLogo->getSize() > 5 * 1024 * 1024) {
-                return redirect()->to(site_url('one-campus/presentation?institution=' . $institution . '&end_month=' . urlencode($endMonth)))
+                return redirect()->to(site_url($brandingRedirectQuery))
                     ->with('error', 'Ukuran logo maksimal 5 MB.');
             }
 
@@ -5954,7 +6009,7 @@ class EventSuite extends BaseController
             'Konfigurasi logo, tema warna, dan template presentasi KPI Markom untuk 3 kampus (UBSI, UNM, Cyber University)'
         );
 
-        return redirect()->to(site_url('one-campus/presentation?institution=' . $institution . '&end_month=' . urlencode($endMonth)))
+        return redirect()->to(site_url($brandingRedirectQuery))
             ->with('success', 'Pengaturan logo, warna, dan template presentasi untuk ' . $defaults[$institution]['short_name'] . ' berhasil disimpan.');
     }
 
