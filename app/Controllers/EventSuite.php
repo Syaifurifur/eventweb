@@ -9939,6 +9939,8 @@ class EventSuite extends BaseController
         $updatedCount = 0;
         $skippedNoSchoolCount = 0;
         $affectedSchoolIds = [];
+        $affectedSchoolLabels = [];
+        $clusterSchoolsCache = [];
 
         foreach ($normalizedRows as $item) {
             $studentName = trim((string) ($item['student_name'] ?? ''));
@@ -10009,32 +10011,46 @@ class EventSuite extends BaseController
             $savedKodeUbsi = ($matchedCampus && ! empty($matchedCampus['kode_ubsi'])) ? $matchedCampus['kode_ubsi'] : ($rowKodeUbsi ?: null);
             $savedCampusCode = ($matchedCampus && ! empty($matchedCampus['campus_code'])) ? $matchedCampus['campus_code'] : ($rowCampusCode ?: null);
 
-            // Match school report against full Klaster PMB (preferring selected target or matching campus first)
+            // Match school report against full Klaster PMB (preferring BJS Aktif, NPSN, normalized name, and campus)
+            if (! isset($clusterSchoolsCache[$schoolClusterPeriod])) {
+                $clusterSchoolsCache[$schoolClusterPeriod] = $schoolModel
+                    ->where('pmb_period', $schoolClusterPeriod)
+                    ->findAll();
+            }
+
             $school = null;
             if ($defaultSchool && trim((string) ($item['school_name'] ?? '')) === '') {
                 $school = $defaultSchool;
             }
-            if (! $school && $npsn !== '' && $campusId !== null) {
-                $school = $schoolModel->where('npsn', $npsn)->where('pmb_period', $schoolClusterPeriod)->where('campus_id', $campusId)->first();
-            }
-            if (! $school && $npsn !== '') {
-                $school = $schoolModel->where('npsn', $npsn)->where('pmb_period', $schoolClusterPeriod)->first();
-            }
-            if (! $school && $campusId !== null) {
-                $school = $schoolModel->where('school_name', $schoolName)->where('pmb_period', $schoolClusterPeriod)->where('campus_id', $campusId)->first();
-            }
             if (! $school) {
-                $school = $schoolModel->where('school_name', $schoolName)->where('pmb_period', $schoolClusterPeriod)->first();
+                $school = $this->findBestMatchingOneCampusSchool(
+                    $clusterSchoolsCache[$schoolClusterPeriod],
+                    $npsn,
+                    $schoolName,
+                    $campusId
+                );
             }
 
             $itemCity = trim((string) ($item['city'] ?? ''));
             if ($school) {
                 $schoolReportId = (int) $school['id'];
+                $schoolUpdates = [];
                 if ($campusId !== null && empty($school['campus_id'])) {
-                    $schoolModel->update($schoolReportId, ['campus_id' => $campusId]);
+                    $schoolUpdates['campus_id'] = $campusId;
+                    $school['campus_id'] = $campusId;
                 }
+                $curSchoolNpsn = trim((string) ($school['npsn'] ?? ''));
+                if ($npsn !== '' && ($curSchoolNpsn === '' || $curSchoolNpsn === '-')) {
+                    $schoolUpdates['npsn'] = $npsn;
+                    $school['npsn'] = $npsn;
+                }
+                if ($schoolUpdates !== []) {
+                    $schoolModel->update($schoolReportId, $schoolUpdates);
+                }
+                $affectedSchoolLabels[$schoolReportId] = (string) ($school['school_name'] ?? $schoolName)
+                    . ' (' . ((string) ($school['bjs_status'] ?? '') === 'Aktif' ? 'BJS Aktif' : ((string) ($school['bjs_status'] ?? 'Belum Aktif'))) . ')';
             } else {
-                $schoolReportId = (int) $schoolModel->insert([
+                $newSchoolRow = [
                     'school_name' => $schoolName,
                     'npsn' => $npsn !== '' ? $npsn : null,
                     'city' => $itemCity !== '' ? $itemCity : null,
@@ -10046,9 +10062,14 @@ class EventSuite extends BaseController
                     'phone' => $phone !== '' ? $phone : '-',
                     'position' => 'Kepala Sekolah',
                     'status' => 'Aktif',
+                    'bjs_status' => 'Belum Aktif',
                     'pmb_count' => 0,
                     'created_by' => $userId,
-                ], true);
+                ];
+                $schoolReportId = (int) $schoolModel->insert($newSchoolRow, true);
+                $newSchoolRow['id'] = $schoolReportId;
+                $clusterSchoolsCache[$schoolClusterPeriod][] = $newSchoolRow;
+                $affectedSchoolLabels[$schoolReportId] = $schoolName . ' (Belum Aktif)';
             }
 
             $affectedSchoolIds[$schoolReportId] = true;
@@ -10114,8 +10135,96 @@ class EventSuite extends BaseController
         }
 
         $schoolCount = count($affectedSchoolIds);
+        $labelPreview = array_slice(array_values($affectedSchoolLabels), 0, 6);
+        $labelText = $labelPreview !== []
+            ? ' [' . implode(', ', $labelPreview) . (count($affectedSchoolLabels) > 6 ? ', +' . (count($affectedSchoolLabels) - 6) . ' lainnya' : '') . ']'
+            : '';
+
         return redirect()->to(site_url('one-campus/schools?pmb_period=' . urlencode($pmbPeriod) . '&sort=du_desc'))
-            ->with('success', "Sukses! {$insertedCount} data baru ditambahkan dan {$updatedCount} data diperbarui untuk {$schoolCount} sekolah (klaster {$pmbPeriod}).");
+            ->with('success', "Sukses! {$insertedCount} data baru ditambahkan dan {$updatedCount} data diperbarui untuk {$schoolCount} sekolah{$labelText} (klaster {$pmbPeriod}).");
+    }
+
+    private function normalizeSchoolNameForMatch(string $name): string
+    {
+        $clean = strtoupper(trim(preg_replace('/[.,\-]+/', ' ', $name) ?? $name));
+        $clean = preg_replace('/\s+/', ' ', $clean) ?? $clean;
+        $clean = preg_replace([
+            '/^SMK\s*N(?:EGERI)?\b/',
+            '/^SMA\s*N(?:EGERI)?\b/',
+            '/^MA\s*N(?:EGERI)?\b/',
+            '/^SMK\s*S(?:WASTA)?\b/',
+            '/^SMA\s*S(?:WASTA)?\b/',
+        ], [
+            'SMK NEGERI',
+            'SMA NEGERI',
+            'MA NEGERI',
+            'SMK',
+            'SMA',
+        ], $clean) ?? $clean;
+
+        return trim($clean);
+    }
+
+    /**
+     * Rank matching schools in the target PMB cluster, always prioritizing BJS Aktif rows, exact NPSN, and normalized name.
+     *
+     * @param  array<int, array<string, mixed>>  $candidates
+     * @return array<string, mixed>|null
+     */
+    private function findBestMatchingOneCampusSchool(array $candidates, string $npsn, string $schoolName, ?int $campusId): ?array
+    {
+        $cleanNpsn = trim($npsn);
+        if ($cleanNpsn === '-') {
+            $cleanNpsn = '';
+        }
+        $cleanSchoolName = trim($schoolName);
+        $targetNorm = $cleanSchoolName !== '' ? $this->normalizeSchoolNameForMatch($cleanSchoolName) : '';
+
+        $best = null;
+        $bestScore = -1;
+
+        foreach ($candidates as $cand) {
+            $candNpsn = trim((string) ($cand['npsn'] ?? ''));
+            if ($candNpsn === '-') {
+                $candNpsn = '';
+            }
+            $candName = trim((string) ($cand['school_name'] ?? ''));
+            $candNorm = $candName !== '' ? $this->normalizeSchoolNameForMatch($candName) : '';
+
+            $npsnMatched = $cleanNpsn !== '' && $candNpsn === $cleanNpsn;
+            $exactNameMatched = $cleanSchoolName !== '' && strcasecmp($candName, $cleanSchoolName) === 0;
+            $normNameMatched = $targetNorm !== '' && $candNorm === $targetNorm;
+
+            if (! $npsnMatched && ! $exactNameMatched && ! $normNameMatched) {
+                continue;
+            }
+
+            $score = 0;
+            if ((string) ($cand['bjs_status'] ?? '') === 'Aktif') {
+                $score += 1000;
+            }
+            if ($npsnMatched) {
+                $score += 200;
+            }
+            if ($exactNameMatched) {
+                $score += 100;
+            } elseif ($normNameMatched) {
+                $score += 80;
+            }
+            if ($campusId !== null && (int) ($cand['campus_id'] ?? 0) === $campusId) {
+                $score += 50;
+            }
+            if (! empty($cand['mou_file']) || ! empty($cand['mou_drive_link'])) {
+                $score += 20;
+            }
+
+            if ($best === null || $score > $bestScore || ($score === $bestScore && (int) ($cand['id'] ?? 0) > (int) ($best['id'] ?? 0))) {
+                $best = $cand;
+                $bestScore = $score;
+            }
+        }
+
+        return $best;
     }
 
     /**
@@ -10485,24 +10594,7 @@ class EventSuite extends BaseController
             return '';
         }
 
-        $normalizeName = static function (string $name): string {
-            $clean = strtoupper(trim(preg_replace('/[.,\-]+/', ' ', $name) ?? $name));
-            $clean = preg_replace('/\s+/', ' ', $clean) ?? $clean;
-            $clean = preg_replace([
-                '/^SMK\s*N(?:EGERI)?\b/',
-                '/^SMA\s*N(?:EGERI)?\b/',
-                '/^MA\s*N(?:EGERI)?\b/',
-                '/^SMK\s*S(?:WASTA)?\b/',
-                '/^SMA\s*S(?:WASTA)?\b/',
-            ], [
-                'SMK NEGERI',
-                'SMA NEGERI',
-                'MA NEGERI',
-                'SMK',
-                'SMA',
-            ], $clean) ?? $clean;
-            return trim($clean);
-        };
+        $normalizeName = fn (string $name): string => $this->normalizeSchoolNameForMatch($name);
 
         $variants = [$schoolName];
         $expanded = preg_replace([

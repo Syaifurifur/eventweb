@@ -1389,7 +1389,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                         $rowBjsStatusAttr = esc($bjsStatusRow, 'attr');
                         ?>
                         <td style="text-align: center; vertical-align: middle;">
-                            <?php if ($isBjsActive): ?>
+                            <?php if ($isBjsActive || $pendaftarVal > 0 || $daftarUlangVal > 0): ?>
                                 <button type="button"
                                         class="ocss-stat-count-btn is-pendaftar <?= $pendaftarVal > 0 ? 'has-value' : '' ?>"
                                         data-school-pendaftar-count="<?= (int) $row['id'] ?>"
@@ -1410,7 +1410,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                             <?php endif; ?>
                         </td>
                         <td style="text-align: center; vertical-align: middle;">
-                            <?php if ($isBjsActive): ?>
+                            <?php if ($isBjsActive || $pendaftarVal > 0 || $daftarUlangVal > 0): ?>
                                 <button type="button"
                                         class="ocss-stat-count-btn is-du <?= $daftarUlangVal > 0 ? 'has-value' : '' ?>"
                                         data-school-du-count="<?= (int) $row['id'] ?>"
@@ -2694,7 +2694,7 @@ function openSchoolStudentsFromButton(btn, initialTab) {
         campus_name: d.schoolCampusName || '',
         bjs_status: d.schoolBjsStatus || 'Aktif',
     };
-    const initialCampusFilter = pageCid > 0 ? pageCid : (meta.campus_id > 0 ? meta.campus_id : 0);
+    const initialCampusFilter = pageCid > 0 ? pageCid : 0;
     showSchoolStudents(schoolId, schoolName, initialTab, initialCampusFilter, false, meta);
 }
 
