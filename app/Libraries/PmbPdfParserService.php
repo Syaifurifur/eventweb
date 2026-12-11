@@ -1168,9 +1168,16 @@ PROMPT;
                 $map['campus'] = $idx;
             } elseif (str_contains($clean, 'prodi') || str_contains($clean, 'program_studi') || str_contains($clean, 'jurusan')) {
                 $map['study_program'] = $idx;
-            } elseif (str_contains($clean, 'tgl_reg') || $clean === 'tglreg' || str_contains($clean, 'tanggal_reg') || str_contains($clean, 'tanggal_daftar')) {
+            } elseif (str_contains($clean, 'tgl_reg') || $clean === 'tglreg' || str_contains($clean, 'tanggal_reg') || str_contains($clean, 'tanggal_daftar') || str_contains($clean, 'tanggal_pendaftaran')) {
                 $map['registered_at'] = $idx;
-            } elseif (str_contains($clean, 'pendaftaran') || str_contains($clean, 'no_pmb') || str_contains($clean, 'no_reg')) {
+            } elseif (
+                str_contains($clean, 'nim')
+                || str_contains($clean, 'id_pendaftar')
+                || str_contains($clean, 'pendaftaran')
+                || str_contains($clean, 'no_pmb')
+                || str_contains($clean, 'no_reg')
+                || (str_contains($clean, 'pendaftar') && ! str_contains($clean, 'tanggal') && ! str_contains($clean, 'tgl') && ! str_contains($clean, 'status'))
+            ) {
                 $map['registration_no'] = $idx;
             } elseif (str_contains($clean, 'status')) {
                 $map['status'] = $idx;
@@ -1240,7 +1247,7 @@ PROMPT;
                 $dateStr = $dm[1];
                 continue;
             }
-            if ($status === '' && preg_match('/(daftar ulang|herregistrasi|mahasiswa baru|maba|pendaftar|proses|terdaftar|belum daftar)/i', $cell)) {
+            if ($status === '' && preg_match('/(daftar ulang|herregistrasi|mahasiswa baru|maba|pendaftar|proses|terdaftar|belum daftar|registrasi)/i', $cell)) {
                 $status = $cell;
                 continue;
             }

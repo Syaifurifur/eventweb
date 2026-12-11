@@ -9870,54 +9870,45 @@ class EventSuite extends BaseController
                 return redirect()->to(site_url('one-campus/schools'))->with('error', 'File Excel kosong atau tidak memiliki baris data.');
             }
 
-            $headerRow = array_map(fn($v) => strtolower(trim((string) $v)), $rows[0]);
+            $headerRowIdx = 0;
             $colIndex = [];
-            foreach ($headerRow as $idx => $header) {
-                $cleanHeader = preg_replace('/[^a-z0-9_]/', '', str_replace([' ', '/', '-'], '_', $header));
-                if (str_contains($cleanHeader, 'nama_mahasiswa') || str_contains($cleanHeader, 'nama_siswa') || $cleanHeader === 'nama') {
-                    $colIndex['student_name'] = $idx;
-                } elseif (str_contains($cleanHeader, 'asal_sekolah') || str_contains($cleanHeader, 'nama_sekolah') || $cleanHeader === 'sekolah') {
-                    $colIndex['school_name'] = $idx;
-                } elseif (str_contains($cleanHeader, 'npsn')) {
-                    $colIndex['npsn'] = $idx;
-                } elseif (str_contains($cleanHeader, 'kode_ubsi') || $cleanHeader === 'kodeubsi' || $cleanHeader === 'kd_ubsi') {
-                    $colIndex['kode_ubsi'] = $idx;
-                } elseif (str_contains($cleanHeader, 'kode_kampus') || $cleanHeader === 'kodekampus' || $cleanHeader === 'kd_kampus' || $cleanHeader === 'kd_kps' || $cleanHeader === 'kode_kps') {
-                    $colIndex['campus_code'] = $idx;
-                } elseif ($cleanHeader === 'kontak') {
-                    $colIndex['kontak'] = $idx;
-                } elseif (str_contains($cleanHeader, 'hp') || str_contains($cleanHeader, 'wa') || str_contains($cleanHeader, 'telepon')) {
-                    $colIndex['student_phone'] = $idx;
-                } elseif (str_contains($cleanHeader, 'email')) {
-                    $colIndex['student_email'] = $idx;
-                } elseif ($cleanHeader === 'periode' || str_contains($cleanHeader, 'pmb_period') || str_contains($cleanHeader, 'klaster')) {
-                    $colIndex['pmb_period'] = $idx;
-                } elseif (str_contains($cleanHeader, 'kampus_jurusan') || $cleanHeader === 'kampusjurusan' || (str_contains($cleanHeader, 'kampus') && str_contains($cleanHeader, 'jurusan'))) {
-                    $colIndex['kampus_jurusan'] = $idx;
-                } elseif (str_contains($cleanHeader, 'prodi') || str_contains($cleanHeader, 'program_studi') || str_contains($cleanHeader, 'jurusan')) {
-                    $colIndex['study_program'] = $idx;
-                } elseif (str_contains($cleanHeader, 'tgl_reg') || $cleanHeader === 'tglreg' || str_contains($cleanHeader, 'tanggal_reg') || str_contains($cleanHeader, 'tanggal_daftar') || str_contains($cleanHeader, 'tanggal_pendaftaran')) {
-                    $colIndex['registered_at'] = $idx;
-                } elseif (str_contains($cleanHeader, 'pendaftaran') || str_contains($cleanHeader, 'no_pmb') || str_contains($cleanHeader, 'no_reg')) {
-                    $colIndex['registration_no'] = $idx;
-                } elseif (str_contains($cleanHeader, 'kampus') || str_contains($cleanHeader, 'campus')) {
-                    $colIndex['campus'] = $idx;
-                } elseif (str_contains($cleanHeader, 'status')) {
-                    $colIndex['status'] = $idx;
+            $scanLimit = min(20, count($rows));
+            for ($rIdx = 0; $rIdx < $scanLimit; $rIdx++) {
+                $candidateMap = $this->mapOneCampusPmbHeaderRow($rows[$rIdx]);
+                if (isset($candidateMap['student_name']) && (count($candidateMap) >= 2 || isset($candidateMap['school_name']) || isset($candidateMap['npsn']))) {
+                    $headerRowIdx = $rIdx;
+                    $colIndex = $candidateMap;
+                    break;
                 }
+            }
+
+            if ($colIndex === []) {
+                $colIndex = $this->mapOneCampusPmbHeaderRow($rows[0]);
             }
 
             if (! isset($colIndex['student_name']) || (! isset($colIndex['school_name']) && ! $defaultSchool)) {
                 return redirect()->to(site_url('one-campus/schools'))->with('error', 'Kolom Wajib "Nama Mahasiswa" dan "Asal Sekolah" tidak ditemukan (atau pilih Sekolah Target bila file hanya berisi data 1 sekolah).');
             }
 
-            for ($i = 1; $i < count($rows); $i++) {
+            for ($i = $headerRowIdx + 1; $i < count($rows); $i++) {
                 $row = $rows[$i];
+                $hasContent = false;
+                foreach ($row as $cellVal) {
+                    if (trim((string) $cellVal) !== '') {
+                        $hasContent = true;
+                        break;
+                    }
+                }
+                if (! $hasContent) {
+                    continue;
+                }
+
                 $val = static fn (string $key): string => isset($colIndex[$key]) ? trim((string) ($row[$colIndex[$key]] ?? '')) : '';
                 $normalizedRows[] = [
                     'student_name' => $val('student_name'),
                     'school_name' => $val('school_name'),
                     'npsn' => $val('npsn'),
+                    'city' => $val('city'),
                     'kontak' => $val('kontak'),
                     'student_phone' => $val('student_phone'),
                     'student_email' => $val('student_email'),
@@ -9968,11 +9959,18 @@ class EventSuite extends BaseController
                 continue;
             }
 
-            $rowPeriod = trim((string) ($item['pmb_period'] ?? '')) ?: $pmbPeriod;
+            $rawItemPeriod = trim((string) ($item['pmb_period'] ?? ''));
+            $isFullCluster = $rawItemPeriod !== '' && (bool) preg_match('/202\d\s*[-–]\s*.*202\d/', $rawItemPeriod);
+            $schoolClusterPeriod = $isFullCluster ? $rawItemPeriod : $pmbPeriod;
+            $studentPeriodDisplay = $rawItemPeriod !== '' ? $rawItemPeriod : $schoolClusterPeriod;
 
-            // Parse Kontak (combined HP & email) if present
+            // Parse Kontak (combined HP & email) if present and normalize Excel leading-zero stripped phones
             $kontakParsed = $this->parseKontakField((string) ($item['kontak'] ?? ''));
             $phone = trim((string) ($item['student_phone'] ?? '')) ?: $kontakParsed['phone'];
+            $phone = preg_replace('/\s+/', '', $phone) ?? $phone;
+            if (preg_match('/^8\d{7,12}$/', $phone)) {
+                $phone = '0' . $phone;
+            }
             $email = trim((string) ($item['student_email'] ?? '')) ?: $kontakParsed['email'];
 
             // Parse combined Kampus/Jurusan field if explicit campus/study_program missing
@@ -10002,30 +10000,34 @@ class EventSuite extends BaseController
 
             $rowKodeUbsi = trim((string) ($item['kode_ubsi'] ?? ''));
             $rowCampusCode = trim((string) ($item['campus_code'] ?? ''));
+            if ($rowKodeUbsi === '' && $rowCampusCode !== '' && preg_match('/^(\d{1,3})\s*[-_\/]\s*([A-Za-z0-9]+)$/', $rowCampusCode, $cm)) {
+                $rowKodeUbsi = $cm[1];
+            }
             $matchedCampus = $this->matchOneCampusByHints($campuses, $rowKodeUbsi, $rowCampusCode, $rawCampus, $defaultCampusId);
 
             $campusId = $matchedCampus ? (int) $matchedCampus['id'] : null;
-            $savedKodeUbsi = $matchedCampus ? ($matchedCampus['kode_ubsi'] ?? null) : ($rowKodeUbsi ?: null);
-            $savedCampusCode = $matchedCampus ? ($matchedCampus['campus_code'] ?? null) : ($rowCampusCode ?: null);
+            $savedKodeUbsi = ($matchedCampus && ! empty($matchedCampus['kode_ubsi'])) ? $matchedCampus['kode_ubsi'] : ($rowKodeUbsi ?: null);
+            $savedCampusCode = ($matchedCampus && ! empty($matchedCampus['campus_code'])) ? $matchedCampus['campus_code'] : ($rowCampusCode ?: null);
 
-            // Match school report (preferring selected target or matching campus first)
+            // Match school report against full Klaster PMB (preferring selected target or matching campus first)
             $school = null;
             if ($defaultSchool && trim((string) ($item['school_name'] ?? '')) === '') {
                 $school = $defaultSchool;
             }
             if (! $school && $npsn !== '' && $campusId !== null) {
-                $school = $schoolModel->where('npsn', $npsn)->where('pmb_period', $rowPeriod)->where('campus_id', $campusId)->first();
+                $school = $schoolModel->where('npsn', $npsn)->where('pmb_period', $schoolClusterPeriod)->where('campus_id', $campusId)->first();
             }
             if (! $school && $npsn !== '') {
-                $school = $schoolModel->where('npsn', $npsn)->where('pmb_period', $rowPeriod)->first();
+                $school = $schoolModel->where('npsn', $npsn)->where('pmb_period', $schoolClusterPeriod)->first();
             }
             if (! $school && $campusId !== null) {
-                $school = $schoolModel->where('school_name', $schoolName)->where('pmb_period', $rowPeriod)->where('campus_id', $campusId)->first();
+                $school = $schoolModel->where('school_name', $schoolName)->where('pmb_period', $schoolClusterPeriod)->where('campus_id', $campusId)->first();
             }
             if (! $school) {
-                $school = $schoolModel->where('school_name', $schoolName)->where('pmb_period', $rowPeriod)->first();
+                $school = $schoolModel->where('school_name', $schoolName)->where('pmb_period', $schoolClusterPeriod)->first();
             }
 
+            $itemCity = trim((string) ($item['city'] ?? ''));
             if ($school) {
                 $schoolReportId = (int) $school['id'];
                 if ($campusId !== null && empty($school['campus_id'])) {
@@ -10035,7 +10037,8 @@ class EventSuite extends BaseController
                 $schoolReportId = (int) $schoolModel->insert([
                     'school_name' => $schoolName,
                     'npsn' => $npsn !== '' ? $npsn : null,
-                    'pmb_period' => $rowPeriod,
+                    'city' => $itemCity !== '' ? $itemCity : null,
+                    'pmb_period' => $schoolClusterPeriod,
                     'campus_id' => $campusId,
                     'school_type' => 'SMA',
                     'school_status' => 'Negeri',
@@ -10061,7 +10064,7 @@ class EventSuite extends BaseController
             if (! $existing) {
                 $candidates = $studentModel
                     ->where('school_report_id', $schoolReportId)
-                    ->where('pmb_period', $rowPeriod)
+                    ->where('pmb_period', $studentPeriodDisplay)
                     ->findAll();
                 foreach ($candidates as $cand) {
                     if (strcasecmp(trim((string) ($cand['student_name'] ?? '')), $studentName) === 0) {
@@ -10075,7 +10078,7 @@ class EventSuite extends BaseController
                 'school_report_id' => $schoolReportId,
                 'school_name' => $schoolName,
                 'npsn' => $npsn !== '' ? $npsn : null,
-                'pmb_period' => $rowPeriod,
+                'pmb_period' => $studentPeriodDisplay,
                 'student_name' => $studentName,
                 'registration_no' => $regNo,
                 'registered_at' => $registeredAt ?: ($existing['registered_at'] ?? null),
@@ -10113,6 +10116,78 @@ class EventSuite extends BaseController
         $schoolCount = count($affectedSchoolIds);
         return redirect()->to(site_url('one-campus/schools?pmb_period=' . urlencode($pmbPeriod) . '&sort=du_desc'))
             ->with('success', "Sukses! {$insertedCount} data baru ditambahkan dan {$updatedCount} data diperbarui untuk {$schoolCount} sekolah (klaster {$pmbPeriod}).");
+    }
+
+    /**
+     * @param  array<int, mixed>  $headerRow
+     * @return array<string, int>
+     */
+    private function mapOneCampusPmbHeaderRow(array $headerRow): array
+    {
+        $colIndex = [];
+        foreach ($headerRow as $idx => $rawHeader) {
+            $header = strtolower(trim((string) $rawHeader));
+            $header = preg_replace('/^\xEF\xBB\xBF/', '', $header) ?? $header;
+            $cleanHeader = preg_replace('/[^a-z0-9_]/', '', str_replace([' ', '/', '-', '.'], '_', $header)) ?? '';
+            $cleanHeader = trim(preg_replace('/_+/', '_', $cleanHeader) ?? $cleanHeader, '_');
+            if ($cleanHeader === '') {
+                continue;
+            }
+
+            if (
+                str_contains($cleanHeader, 'nama_mahasiswa')
+                || str_contains($cleanHeader, 'nama_siswa')
+                || str_contains($cleanHeader, 'nama_mhs')
+                || str_contains($cleanHeader, 'nama_lengkap')
+                || $cleanHeader === 'nama'
+            ) {
+                $colIndex['student_name'] = (int) $idx;
+            } elseif (
+                str_contains($cleanHeader, 'asal_sekolah')
+                || str_contains($cleanHeader, 'nama_sekolah')
+                || $cleanHeader === 'sekolah'
+            ) {
+                $colIndex['school_name'] = (int) $idx;
+            } elseif (str_contains($cleanHeader, 'npsn')) {
+                $colIndex['npsn'] = (int) $idx;
+            } elseif (str_contains($cleanHeader, 'kota') || str_contains($cleanHeader, 'kabupaten')) {
+                $colIndex['city'] = (int) $idx;
+            } elseif (str_contains($cleanHeader, 'kode_ubsi') || $cleanHeader === 'kodeubsi' || $cleanHeader === 'kd_ubsi') {
+                $colIndex['kode_ubsi'] = (int) $idx;
+            } elseif (str_contains($cleanHeader, 'kode_kampus') || $cleanHeader === 'kodekampus' || $cleanHeader === 'kd_kampus' || $cleanHeader === 'kd_kps' || $cleanHeader === 'kode_kps') {
+                $colIndex['campus_code'] = (int) $idx;
+            } elseif ($cleanHeader === 'kontak') {
+                $colIndex['kontak'] = (int) $idx;
+            } elseif (str_contains($cleanHeader, 'hp') || str_contains($cleanHeader, 'wa') || str_contains($cleanHeader, 'telepon') || str_contains($cleanHeader, 'telp') || str_contains($cleanHeader, 'handphone')) {
+                $colIndex['student_phone'] = (int) $idx;
+            } elseif (str_contains($cleanHeader, 'email')) {
+                $colIndex['student_email'] = (int) $idx;
+            } elseif ($cleanHeader === 'periode' || str_contains($cleanHeader, 'pmb_period') || str_contains($cleanHeader, 'klaster') || str_contains($cleanHeader, 'gelombang')) {
+                $colIndex['pmb_period'] = (int) $idx;
+            } elseif (str_contains($cleanHeader, 'kampus_jurusan') || $cleanHeader === 'kampusjurusan' || (str_contains($cleanHeader, 'kampus') && str_contains($cleanHeader, 'jurusan'))) {
+                $colIndex['kampus_jurusan'] = (int) $idx;
+            } elseif (str_contains($cleanHeader, 'prodi') || str_contains($cleanHeader, 'program_studi') || str_contains($cleanHeader, 'jurusan')) {
+                $colIndex['study_program'] = (int) $idx;
+            } elseif (str_contains($cleanHeader, 'tgl_reg') || $cleanHeader === 'tglreg' || str_contains($cleanHeader, 'tanggal_reg') || str_contains($cleanHeader, 'tanggal_daftar') || str_contains($cleanHeader, 'tanggal_pendaftaran')) {
+                $colIndex['registered_at'] = (int) $idx;
+            } elseif (
+                str_contains($cleanHeader, 'nim')
+                || str_contains($cleanHeader, 'id_pendaftar')
+                || str_contains($cleanHeader, 'pendaftaran')
+                || str_contains($cleanHeader, 'no_pmb')
+                || str_contains($cleanHeader, 'no_reg')
+                || str_contains($cleanHeader, 'nomor_daftar')
+                || (str_contains($cleanHeader, 'pendaftar') && ! str_contains($cleanHeader, 'tanggal') && ! str_contains($cleanHeader, 'tgl') && ! str_contains($cleanHeader, 'status'))
+            ) {
+                $colIndex['registration_no'] = (int) $idx;
+            } elseif (str_contains($cleanHeader, 'kampus') || str_contains($cleanHeader, 'campus')) {
+                $colIndex['campus'] = (int) $idx;
+            } elseif (str_contains($cleanHeader, 'status')) {
+                $colIndex['status'] = (int) $idx;
+            }
+        }
+
+        return $colIndex;
     }
 
     /**
@@ -10173,6 +10248,15 @@ class EventSuite extends BaseController
      */
     private function matchOneCampusByHints(array $campuses, string $kodeUbsi, string $campusCode, string $rawCampus, ?int $defaultCampusId): ?array
     {
+        $splitAlpha = '';
+        $splitCandidate = trim($campusCode) !== '' ? trim($campusCode) : trim($rawCampus);
+        if ($splitCandidate !== '' && preg_match('/^(\d{1,3})\s*[-_\/]\s*([A-Za-z0-9]+)$/', $splitCandidate, $m)) {
+            if ($kodeUbsi === '') {
+                $kodeUbsi = $m[1];
+            }
+            $splitAlpha = strtoupper($m[2]);
+        }
+
         if ($kodeUbsi !== '') {
             $cleanUbsi = ltrim($kodeUbsi, '0');
             if ($cleanUbsi === '') {
@@ -10196,8 +10280,77 @@ class EventSuite extends BaseController
             $cleanCode = strtoupper(str_replace([' ', '-', '_'], '', $campusCode));
             foreach ($campuses as $c) {
                 $cCode = strtoupper(str_replace([' ', '-', '_'], '', (string) ($c['campus_code'] ?? '')));
-                if ($cCode !== '' && ($cCode === $cleanCode || str_contains($cCode, $cleanCode) || str_contains($cleanCode, $cCode))) {
+                if (
+                    $cCode !== ''
+                    && (
+                        $cCode === $cleanCode
+                        || ($splitAlpha !== '' && $cCode === $splitAlpha)
+                        || str_contains($cCode, $cleanCode)
+                        || str_contains($cleanCode, $cCode)
+                    )
+                ) {
                     return $c;
+                }
+            }
+        }
+
+        $codeAliases = [
+            'BKS' => 'bekasi',
+            'KRM' => 'kramat',
+            'KRW' => 'karawang',
+            'JTW' => 'jatiwaringin',
+            'DWS' => 'dewi sartika',
+            'DSB' => 'dewi sartika',
+            'PMD' => 'pemuda',
+            'KLM' => 'kalimalang',
+            'KBG' => 'kaliabang',
+            'KLB' => 'kaliabang',
+            'CBT' => 'cibitung',
+            'CKR' => 'cikarang',
+            'CKP' => 'cikampek',
+            'FTM' => 'fatmawati',
+            'FTW' => 'fatmawati',
+            'CPT' => 'ciputat',
+            'BSD' => 'bsd',
+            'TGR' => 'tangerang',
+            'TNG' => 'tangerang',
+            'BGR' => 'bogor',
+            'CLB' => 'cilebut',
+            'CKG' => 'cengkareng',
+            'CGK' => 'cengkareng',
+            'SKB' => 'sukabumi',
+            'TSM' => 'tasikmalaya',
+            'TSK' => 'tasikmalaya',
+            'TGL' => 'tegal',
+            'PWT' => 'purwokerto',
+            'PWK' => 'purwokerto',
+            'YGY' => 'yogyakarta',
+            'JOG' => 'yogyakarta',
+            'SLO' => 'solo',
+            'SOL' => 'solo',
+            'PTK' => 'pontianak',
+            'PNK' => 'pontianak',
+            'MGD' => 'margonda',
+            'MRG' => 'margonda',
+            'RWM' => 'rawamangun',
+            'SLP' => 'slipi',
+            'CMK' => 'cimone',
+            'PDL' => 'pondok labu',
+            'SLM' => 'salemba',
+        ];
+
+        $aliasKeyCandidates = array_filter([
+            $splitAlpha,
+            strtoupper(str_replace([' ', '-', '_'], '', $campusCode)),
+            strtoupper(str_replace([' ', '-', '_'], '', $rawCampus)),
+        ]);
+        foreach ($aliasKeyCandidates as $aliasKey) {
+            if (isset($codeAliases[$aliasKey])) {
+                $needle = $codeAliases[$aliasKey];
+                foreach ($campuses as $c) {
+                    if (str_contains(strtolower((string) ($c['name'] ?? '')), $needle)) {
+                        return $c;
+                    }
                 }
             }
         }
