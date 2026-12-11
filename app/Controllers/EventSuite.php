@@ -5423,9 +5423,35 @@ class EventSuite extends BaseController
             $selectedMouFilter = '';
         }
 
-        // Fasilitas sortir: banyak ke sedikit (pmb_desc), sedikit ke banyak (pmb_asc), nama (name_asc / name_desc), atau sudah upload MoU (mou_uploaded)
+        $effectiveStudentCampusFilter = ($campusScope !== null && $campusScope > 0)
+            ? $campusScope
+            : (($selectedCampusId !== null && $selectedCampusId > 0) ? $selectedCampusId : null);
+
+        $studentCountsMap = $this->oneCampusStudentCountsBySchool(
+            array_map(static fn (array $s): int => (int) ($s['id'] ?? 0), $filteredSchoolReports),
+            $effectiveStudentCampusFilter
+        );
+        foreach ($filteredSchoolReports as &$schoolRow) {
+            $sid = (int) ($schoolRow['id'] ?? 0);
+            $sc = $studentCountsMap[$sid] ?? ['pendaftar' => 0, 'daftar_ulang' => 0, 'total' => 0];
+            $schoolRow['pendaftar_count'] = (int) ($sc['pendaftar'] ?? 0);
+            $schoolRow['daftar_ulang_count'] = ((int) ($sc['total'] ?? 0)) > 0
+                ? (int) ($sc['daftar_ulang'] ?? 0)
+                : (int) ($schoolRow['pmb_count'] ?? 0);
+        }
+        unset($schoolRow);
+
+        // Fasilitas sortir: Pendaftar, Mahasiswa Daftar Ulang, total PMB, nama, atau prioritas unggahan MoU
         $selectedSort = trim((string) ($this->request->getGet('sort') ?? ''));
-        if ($selectedSort === 'pmb_desc') {
+        if ($selectedSort === 'pendaftar_desc') {
+            usort($filteredSchoolReports, fn($a, $b) => ((int) ($b['pendaftar_count'] ?? 0)) <=> ((int) ($a['pendaftar_count'] ?? 0)));
+        } elseif ($selectedSort === 'pendaftar_asc') {
+            usort($filteredSchoolReports, fn($a, $b) => ((int) ($a['pendaftar_count'] ?? 0)) <=> ((int) ($b['pendaftar_count'] ?? 0)));
+        } elseif ($selectedSort === 'du_desc') {
+            usort($filteredSchoolReports, fn($a, $b) => ((int) ($b['daftar_ulang_count'] ?? 0)) <=> ((int) ($a['daftar_ulang_count'] ?? 0)));
+        } elseif ($selectedSort === 'du_asc') {
+            usort($filteredSchoolReports, fn($a, $b) => ((int) ($a['daftar_ulang_count'] ?? 0)) <=> ((int) ($b['daftar_ulang_count'] ?? 0)));
+        } elseif ($selectedSort === 'pmb_desc') {
             usort($filteredSchoolReports, fn($a, $b) => ((int) ($b['pmb_count'] ?? 0)) <=> ((int) ($a['pmb_count'] ?? 0)));
         } elseif ($selectedSort === 'pmb_asc') {
             usort($filteredSchoolReports, fn($a, $b) => ((int) ($a['pmb_count'] ?? 0)) <=> ((int) ($b['pmb_count'] ?? 0)));
@@ -5504,6 +5530,7 @@ class EventSuite extends BaseController
             'revisedSchools' => $revisedSchools,
             'schoolExecutiveSummary' => $schoolExecutiveSummary,
             'canVerifyBjs' => $this->canVerifyOneCampusBjs(),
+            'canUploadPmbData' => $this->canUploadOneCampusPmbData(),
             'availablePmbPeriods' => $availablePmbPeriods,
             'pmbPeriodCounts' => $pmbPeriodCounts,
             'gdriveSettings' => $gdriveSettings,
@@ -8479,6 +8506,15 @@ class EventSuite extends BaseController
             usort($schoolReports, fn($a, $b) => ((int) ($a['pmb_count'] ?? 0)) <=> ((int) ($b['pmb_count'] ?? 0)));
         }
 
+        $effectiveStudentCampusFilter = ($campusScope !== null && $campusScope > 0)
+            ? $campusScope
+            : (($selectedCampusId !== null && $selectedCampusId > 0) ? $selectedCampusId : null);
+
+        $studentCountsMap = $this->oneCampusStudentCountsBySchool(
+            array_map(static fn (array $s): int => (int) ($s['id'] ?? 0), $schoolReports),
+            $effectiveStudentCampusFilter
+        );
+
         $rows = [[
             'No',
             'Kampus',
@@ -8500,6 +8536,8 @@ class EventSuite extends BaseController
             'Status Verifikasi BJS',
             'Diverifikasi Oleh',
             'Tanggal Verifikasi',
+            'Pendaftar',
+            'Mahasiswa Daftar Ulang',
             'Perolehan PMB',
             'Keterangan',
             'Tanggal Input',
@@ -8520,6 +8558,9 @@ class EventSuite extends BaseController
             };
             $bjsVerifierName = $isBjsActive ? (string) (($item['bjs_verifier_name'] ?? '') ?: '-') : '-';
             $bjsVerifiedAt = $isBjsActive ? (string) (($item['bjs_verified_at'] ?? '') ?: '-') : '-';
+            $sc = $studentCountsMap[(int) ($item['id'] ?? 0)] ?? ['pendaftar' => 0, 'daftar_ulang' => 0, 'total' => 0];
+            $pendaftarVal = (int) ($sc['pendaftar'] ?? 0);
+            $duVal = ((int) ($sc['total'] ?? 0)) > 0 ? (int) ($sc['daftar_ulang'] ?? 0) : (int) ($item['pmb_count'] ?? 0);
 
             $rows[] = [
                 (string) ($idx + 1),
@@ -8542,6 +8583,8 @@ class EventSuite extends BaseController
                 $bjsVerificationLabel,
                 $bjsVerifierName,
                 $bjsVerifiedAt,
+                (string) $pendaftarVal,
+                (string) $duVal,
                 (string) ((int) ($item['pmb_count'] ?? 0)),
                 (string) ($item['notes'] ?? '-'),
                 (string) ($item['created_at'] ?? '-'),
@@ -8837,9 +8880,14 @@ class EventSuite extends BaseController
 
         $availablePmbPeriods = $this->getAvailablePmbPeriods();
 
-        $students = (new \App\Models\OneCampusPmbStudentModel())
+        $studentQuery = (new \App\Models\OneCampusPmbStudentModel())
             ->withDetails()
-            ->where('one_campus_pmb_students.school_report_id', $id)
+            ->where('one_campus_pmb_students.school_report_id', $id);
+        $campusScope = $this->currentOneCampusScope();
+        if ($campusScope !== null && $campusScope > 0) {
+            $studentQuery->where('one_campus_pmb_students.campus_id', $campusScope);
+        }
+        $students = $studentQuery
             ->orderBy('one_campus_pmb_students.student_name', 'ASC')
             ->findAll();
 
@@ -8867,6 +8915,7 @@ class EventSuite extends BaseController
             'students' => $students,
             'returnUrl' => $returnUrl,
             'canVerifyBjs' => $this->canVerifyOneCampusBjs(),
+            'canUploadPmbData' => $this->canUploadOneCampusPmbData(),
         ]);
     }
 
@@ -9185,6 +9234,13 @@ class EventSuite extends BaseController
         }
 
         return $redirectBackOrReturn()->with('error', 'Gagal mengunggah ke Google Drive: ' . $uploadResult['message']);
+    }
+
+    private function canUploadOneCampusPmbData(): bool
+    {
+        $normRole = strtolower($this->normalizedRoleName((string) session('user.role')));
+
+        return in_array($normRole, ['admin sistem', 'super admin', 'superadmin', 'admin'], true);
     }
 
     private function canVerifyOneCampusBjs(): bool
@@ -9629,6 +9685,11 @@ class EventSuite extends BaseController
 
     public function downloadOneCampusPmbTemplate()
     {
+        if (! $this->canUploadOneCampusPmbData()) {
+            return redirect()->to(site_url('one-campus/schools'))
+                ->with('error', 'Hanya Admin yang berhak mengunduh template data Pendaftar & Mahasiswa Daftar Ulang.');
+        }
+
         $studentRows = [
             [
                 'No',
@@ -9640,6 +9701,7 @@ class EventSuite extends BaseController
                 'Kampus',
                 'Program Studi',
                 'No Pendaftaran',
+                'Tgl.Reg',
                 'No HP / WhatsApp',
                 'Email',
                 'Status',
@@ -9654,9 +9716,10 @@ class EventSuite extends BaseController
                 'Margonda',
                 'Sistem Informasi (S1)',
                 'PMB-2026-0012',
+                '2026-10-12',
                 '081234567890',
                 'ahmad.fauzi@gmail.com',
-                'Mahasiswa Baru',
+                'Mahasiswa Baru (Daftar Ulang)',
             ],
             [
                 '2',
@@ -9668,9 +9731,10 @@ class EventSuite extends BaseController
                 'Fatmawati',
                 'Teknologi Informasi (S1)',
                 'PMB-2026-0034',
+                '2026-10-15',
                 '085678901234',
                 'siti.nurhaliza@gmail.com',
-                'Mahasiswa Baru',
+                'Pendaftar (Proses PMB)',
             ],
             [
                 '3',
@@ -9682,9 +9746,10 @@ class EventSuite extends BaseController
                 'Bekasi',
                 'Manajemen Bisnis (S1)',
                 'PMB-2026-0078',
+                '2026-10-18',
                 '087812345678',
                 'budi.santoso@yahoo.com',
-                'Terdaftar',
+                'Pendaftar',
             ],
             [
                 '4',
@@ -9696,9 +9761,10 @@ class EventSuite extends BaseController
                 'Fatmawati',
                 'Ilmu Komputer (S1)',
                 'PMB-2026-0099',
+                '2026-10-20',
                 '081399887766',
                 'rizky.ramadhan@gmail.com',
-                'Mahasiswa Baru',
+                'Mahasiswa Baru (Daftar Ulang)',
             ],
             [
                 '5',
@@ -9710,9 +9776,10 @@ class EventSuite extends BaseController
                 'Bogor A',
                 'Sistem Informasi (S1)',
                 'PMB-2026-0105',
+                '2026-10-21',
                 '081277665544',
                 'dewi.lestari@gmail.com',
-                'Mahasiswa Baru',
+                'Mahasiswa Baru (Daftar Ulang)',
             ],
         ];
 
@@ -9744,14 +9811,23 @@ class EventSuite extends BaseController
 
     public function uploadOneCampusPmbExcel()
     {
+        if (! $this->canUploadOneCampusPmbData()) {
+            return redirect()->to(site_url('one-campus/schools'))
+                ->with('error', 'Hanya Admin yang berhak mengunggah data Pendaftar & Mahasiswa Daftar Ulang.');
+        }
+
         $file = $this->request->getFile('pmb_file');
         if (! $file || ! $file->isValid()) {
-            return redirect()->to(site_url('one-campus/schools'))->with('error', 'File data Excel PMB belum dipilih atau file rusak.');
+            return redirect()->to(site_url('one-campus/schools'))->with('error', 'File data PMB (Excel / PDF) belum dipilih atau file rusak.');
         }
 
         $extension = strtolower($file->getClientExtension() ?: pathinfo($file->getClientName(), PATHINFO_EXTENSION));
-        if (! in_array($extension, ['xlsx', 'csv', 'xls'], true)) {
-            return redirect()->to(site_url('one-campus/schools'))->with('error', 'Format file harus berupa Excel .xlsx atau .csv.');
+        if (! in_array($extension, ['xlsx', 'csv', 'xls', 'pdf'], true)) {
+            return redirect()->to(site_url('one-campus/schools'))->with('error', 'Format file harus berupa Excel (.xlsx/.xls/.csv) atau PDF (.pdf).');
+        }
+
+        if ($file->getSize() > 15 * 1024 * 1024) {
+            return redirect()->to(site_url('one-campus/schools'))->with('error', 'Ukuran file upload maksimal 15 MB.');
         }
 
         $pmbPeriod = trim((string) $this->request->getPost('pmb_period'));
@@ -9760,184 +9836,209 @@ class EventSuite extends BaseController
         }
 
         $defaultCampusId = (int) ($this->request->getPost('campus_id') ?: 0) ?: null;
-
-        try {
-            $rows = $extension === 'csv'
-                ? $this->readEventCsvRows($file->getTempName())
-                : $this->readEventXlsxRows($file->getTempName());
-        } catch (\Throwable $err) {
-            log_message('error', 'Error reading PMB Excel: ' . $err->getMessage());
-            return redirect()->to(site_url('one-campus/schools'))->with('error', 'Gagal membaca file Excel. Pastikan file valid: ' . $err->getMessage());
+        $defaultSchoolId = (int) ($this->request->getPost('default_school_id') ?: 0) ?: null;
+        $defaultStage = trim((string) ($this->request->getPost('default_stage') ?? ''));
+        if (! in_array($defaultStage, ['pendaftar', 'daftar_ulang'], true)) {
+            $defaultStage = '';
         }
 
-        if (count($rows) < 2) {
-            return redirect()->to(site_url('one-campus/schools'))->with('error', 'File Excel kosong atau tidak memiliki baris data.');
+        $schoolModel = new \App\Models\OneCampusSchoolReportModel();
+        $defaultSchool = $defaultSchoolId ? $schoolModel->find($defaultSchoolId) : null;
+        if ($defaultSchool && $defaultCampusId === null && ! empty($defaultSchool['campus_id'])) {
+            $defaultCampusId = (int) $defaultSchool['campus_id'];
         }
 
-        // Header mapping
-        $headerRow = array_map(fn($v) => strtolower(trim((string) $v)), $rows[0]);
-        $colIndex = [];
-        foreach ($headerRow as $idx => $header) {
-            $cleanHeader = preg_replace('/[^a-z0-9_]/', '', str_replace([' ', '/', '-'], '_', $header));
-            if (str_contains($cleanHeader, 'nama_mahasiswa') || str_contains($cleanHeader, 'nama_siswa') || $cleanHeader === 'nama') {
-                $colIndex['student_name'] = $idx;
-            } elseif (str_contains($cleanHeader, 'asal_sekolah') || str_contains($cleanHeader, 'nama_sekolah') || $cleanHeader === 'sekolah') {
-                $colIndex['school_name'] = $idx;
-            } elseif (str_contains($cleanHeader, 'npsn')) {
-                $colIndex['npsn'] = $idx;
-            } elseif (str_contains($cleanHeader, 'kode_ubsi') || $cleanHeader === 'kodeubsi' || $cleanHeader === 'kd_ubsi') {
-                $colIndex['kode_ubsi'] = $idx;
-            } elseif (str_contains($cleanHeader, 'kode_kampus') || $cleanHeader === 'kodekampus' || $cleanHeader === 'kd_kampus' || $cleanHeader === 'kd_kps' || $cleanHeader === 'kode_kps') {
-                $colIndex['campus_code'] = $idx;
-            } elseif (str_contains($cleanHeader, 'hp') || str_contains($cleanHeader, 'wa') || str_contains($cleanHeader, 'telepon') || str_contains($cleanHeader, 'kontak')) {
-                $colIndex['student_phone'] = $idx;
-            } elseif (str_contains($cleanHeader, 'email')) {
-                $colIndex['student_email'] = $idx;
-            } elseif (str_contains($cleanHeader, 'prodi') || str_contains($cleanHeader, 'program_studi') || str_contains($cleanHeader, 'jurusan')) {
-                $colIndex['study_program'] = $idx;
-            } elseif (str_contains($cleanHeader, 'pendaftaran') || str_contains($cleanHeader, 'no_pmb') || str_contains($cleanHeader, 'reg')) {
-                $colIndex['registration_no'] = $idx;
-            } elseif (str_contains($cleanHeader, 'kampus') || str_contains($cleanHeader, 'campus')) {
-                $colIndex['campus'] = $idx;
-            } elseif (str_contains($cleanHeader, 'status')) {
-                $colIndex['status'] = $idx;
+        $normalizedRows = [];
+        if ($extension === 'pdf') {
+            try {
+                $normalizedRows = (new \App\Libraries\PmbPdfParserService())->extractRowsFromPdf($file->getTempName());
+            } catch (\Throwable $err) {
+                log_message('error', 'Error reading PMB PDF: ' . $err->getMessage());
+                return redirect()->to(site_url('one-campus/schools'))->with('error', 'Gagal membaca file PDF: ' . $err->getMessage());
+            }
+        } else {
+            try {
+                $rows = $extension === 'csv'
+                    ? $this->readEventCsvRows($file->getTempName())
+                    : $this->readEventXlsxRows($file->getTempName());
+            } catch (\Throwable $err) {
+                log_message('error', 'Error reading PMB Excel: ' . $err->getMessage());
+                return redirect()->to(site_url('one-campus/schools'))->with('error', 'Gagal membaca file Excel. Pastikan file valid: ' . $err->getMessage());
+            }
+
+            if (count($rows) < 2) {
+                return redirect()->to(site_url('one-campus/schools'))->with('error', 'File Excel kosong atau tidak memiliki baris data.');
+            }
+
+            $headerRow = array_map(fn($v) => strtolower(trim((string) $v)), $rows[0]);
+            $colIndex = [];
+            foreach ($headerRow as $idx => $header) {
+                $cleanHeader = preg_replace('/[^a-z0-9_]/', '', str_replace([' ', '/', '-'], '_', $header));
+                if (str_contains($cleanHeader, 'nama_mahasiswa') || str_contains($cleanHeader, 'nama_siswa') || $cleanHeader === 'nama') {
+                    $colIndex['student_name'] = $idx;
+                } elseif (str_contains($cleanHeader, 'asal_sekolah') || str_contains($cleanHeader, 'nama_sekolah') || $cleanHeader === 'sekolah') {
+                    $colIndex['school_name'] = $idx;
+                } elseif (str_contains($cleanHeader, 'npsn')) {
+                    $colIndex['npsn'] = $idx;
+                } elseif (str_contains($cleanHeader, 'kode_ubsi') || $cleanHeader === 'kodeubsi' || $cleanHeader === 'kd_ubsi') {
+                    $colIndex['kode_ubsi'] = $idx;
+                } elseif (str_contains($cleanHeader, 'kode_kampus') || $cleanHeader === 'kodekampus' || $cleanHeader === 'kd_kampus' || $cleanHeader === 'kd_kps' || $cleanHeader === 'kode_kps') {
+                    $colIndex['campus_code'] = $idx;
+                } elseif ($cleanHeader === 'kontak') {
+                    $colIndex['kontak'] = $idx;
+                } elseif (str_contains($cleanHeader, 'hp') || str_contains($cleanHeader, 'wa') || str_contains($cleanHeader, 'telepon')) {
+                    $colIndex['student_phone'] = $idx;
+                } elseif (str_contains($cleanHeader, 'email')) {
+                    $colIndex['student_email'] = $idx;
+                } elseif ($cleanHeader === 'periode' || str_contains($cleanHeader, 'pmb_period') || str_contains($cleanHeader, 'klaster')) {
+                    $colIndex['pmb_period'] = $idx;
+                } elseif (str_contains($cleanHeader, 'kampus_jurusan') || $cleanHeader === 'kampusjurusan' || (str_contains($cleanHeader, 'kampus') && str_contains($cleanHeader, 'jurusan'))) {
+                    $colIndex['kampus_jurusan'] = $idx;
+                } elseif (str_contains($cleanHeader, 'prodi') || str_contains($cleanHeader, 'program_studi') || str_contains($cleanHeader, 'jurusan')) {
+                    $colIndex['study_program'] = $idx;
+                } elseif (str_contains($cleanHeader, 'tgl_reg') || $cleanHeader === 'tglreg' || str_contains($cleanHeader, 'tanggal_reg') || str_contains($cleanHeader, 'tanggal_daftar') || str_contains($cleanHeader, 'tanggal_pendaftaran')) {
+                    $colIndex['registered_at'] = $idx;
+                } elseif (str_contains($cleanHeader, 'pendaftaran') || str_contains($cleanHeader, 'no_pmb') || str_contains($cleanHeader, 'no_reg')) {
+                    $colIndex['registration_no'] = $idx;
+                } elseif (str_contains($cleanHeader, 'kampus') || str_contains($cleanHeader, 'campus')) {
+                    $colIndex['campus'] = $idx;
+                } elseif (str_contains($cleanHeader, 'status')) {
+                    $colIndex['status'] = $idx;
+                }
+            }
+
+            if (! isset($colIndex['student_name']) || (! isset($colIndex['school_name']) && ! $defaultSchool)) {
+                return redirect()->to(site_url('one-campus/schools'))->with('error', 'Kolom Wajib "Nama Mahasiswa" dan "Asal Sekolah" tidak ditemukan (atau pilih Sekolah Target bila file hanya berisi data 1 sekolah).');
+            }
+
+            for ($i = 1; $i < count($rows); $i++) {
+                $row = $rows[$i];
+                $val = static fn (string $key): string => isset($colIndex[$key]) ? trim((string) ($row[$colIndex[$key]] ?? '')) : '';
+                $normalizedRows[] = [
+                    'student_name' => $val('student_name'),
+                    'school_name' => $val('school_name'),
+                    'npsn' => $val('npsn'),
+                    'kontak' => $val('kontak'),
+                    'student_phone' => $val('student_phone'),
+                    'student_email' => $val('student_email'),
+                    'pmb_period' => $val('pmb_period'),
+                    'kampus_jurusan' => $val('kampus_jurusan'),
+                    'campus' => $val('campus'),
+                    'kode_ubsi' => $val('kode_ubsi'),
+                    'campus_code' => $val('campus_code'),
+                    'study_program' => $val('study_program'),
+                    'registration_no' => $val('registration_no'),
+                    'registered_at' => $val('registered_at'),
+                    'status' => $val('status'),
+                ];
             }
         }
 
-        if (! isset($colIndex['student_name']) || ! isset($colIndex['school_name'])) {
-            return redirect()->to(site_url('one-campus/schools'))->with('error', 'Kolom Wajib "Nama Mahasiswa" dan "Asal Sekolah" tidak ditemukan pada header file Excel. Silakan download template resmi.');
+        if ($normalizedRows === []) {
+            return redirect()->to(site_url('one-campus/schools'))->with('error', 'Tidak ada baris data mahasiswa yang valid di dalam file tersebut.');
         }
 
+        \App\Models\OneCampusPmbStudentModel::ensureRegisteredAtColumnOnce();
         $studentModel = new \App\Models\OneCampusPmbStudentModel();
-        $schoolModel = new \App\Models\OneCampusSchoolReportModel();
         $campuses = (new \App\Models\CampusModel())->findAll();
-        $batchName = 'Import ' . date('Y-m-d H:i');
+        $batchName = 'Import ' . strtoupper($extension) . ' ' . date('Y-m-d H:i');
         $userId = (int) (session('user.id') ?: 1);
 
         $insertedCount = 0;
+        $updatedCount = 0;
         $affectedSchoolIds = [];
 
-        for ($i = 1; $i < count($rows); $i++) {
-            $row = $rows[$i];
-            $studentName = trim((string) ($row[$colIndex['student_name']] ?? ''));
-            $schoolName = trim((string) ($row[$colIndex['school_name']] ?? ''));
-            if ($studentName === '' || $schoolName === '') {
+        foreach ($normalizedRows as $item) {
+            $studentName = trim((string) ($item['student_name'] ?? ''));
+            if ($studentName === '') {
                 continue;
             }
 
-            $npsn = isset($colIndex['npsn']) ? trim((string) ($row[$colIndex['npsn']] ?? '')) : null;
-            $phone = isset($colIndex['student_phone']) ? trim((string) ($row[$colIndex['student_phone']] ?? '')) : null;
-            $email = isset($colIndex['student_email']) ? trim((string) ($row[$colIndex['student_email']] ?? '')) : null;
-            $prodi = isset($colIndex['study_program']) ? trim((string) ($row[$colIndex['study_program']] ?? '')) : null;
-            $regNo = isset($colIndex['registration_no']) ? trim((string) ($row[$colIndex['registration_no']] ?? '')) : null;
-            $status = isset($colIndex['status']) ? trim((string) ($row[$colIndex['status']] ?? '')) : 'Mahasiswa Baru';
-            if ($status === '') $status = 'Mahasiswa Baru';
+            $schoolName = trim((string) ($item['school_name'] ?? ''));
+            $npsn = trim((string) ($item['npsn'] ?? ''));
+            if ($schoolName === '' && $defaultSchool) {
+                $schoolName = trim((string) ($defaultSchool['school_name'] ?? ''));
+                if ($npsn === '') {
+                    $npsn = trim((string) ($defaultSchool['npsn'] ?? ''));
+                }
+            }
+            if ($schoolName === '') {
+                continue;
+            }
 
-            // Match Campus by Kode UBSI, Kode Kampus, or Nama Kampus
-            $rowKodeUbsi = isset($colIndex['kode_ubsi']) ? trim((string) ($row[$colIndex['kode_ubsi']] ?? '')) : '';
-            $rowCampusCode = isset($colIndex['campus_code']) ? trim((string) ($row[$colIndex['campus_code']] ?? '')) : '';
-            $rawCampus = isset($colIndex['campus']) ? trim((string) ($row[$colIndex['campus']] ?? '')) : '';
+            $rowPeriod = trim((string) ($item['pmb_period'] ?? '')) ?: $pmbPeriod;
 
-            $matchedCampus = null;
+            // Parse Kontak (combined HP & email) if present
+            $kontakParsed = $this->parseKontakField((string) ($item['kontak'] ?? ''));
+            $phone = trim((string) ($item['student_phone'] ?? '')) ?: $kontakParsed['phone'];
+            $email = trim((string) ($item['student_email'] ?? '')) ?: $kontakParsed['email'];
 
-            // 1. Match by Kode UBSI (e.g. '01', '02', '11', '39', etc.)
-            if ($rowKodeUbsi !== '') {
-                $cleanUbsi = ltrim($rowKodeUbsi, '0');
-                if ($cleanUbsi === '') $cleanUbsi = '0';
-                foreach ($campuses as $c) {
-                    $cUbsi = trim((string) ($c['kode_ubsi'] ?? ''));
-                    if ($cUbsi !== '') {
-                        $cClean = ltrim($cUbsi, '0');
-                        if ($cClean === '') $cClean = '0';
-                        if (strcasecmp($cUbsi, $rowKodeUbsi) === 0 || $cleanUbsi === $cClean) {
-                            $matchedCampus = $c;
-                            break;
-                        }
-                    }
+            // Parse combined Kampus/Jurusan field if explicit campus/study_program missing
+            $rawKampusJurusan = trim((string) ($item['kampus_jurusan'] ?? ''));
+            $rawCampus = trim((string) ($item['campus'] ?? ''));
+            $prodi = trim((string) ($item['study_program'] ?? ''));
+            if ($rawKampusJurusan !== '' && ($rawCampus === '' || $prodi === '')) {
+                $kjParsed = $this->parseKampusJurusanField($rawKampusJurusan, $campuses);
+                if ($rawCampus === '') {
+                    $rawCampus = $kjParsed['campus_raw'];
+                }
+                if ($prodi === '') {
+                    $prodi = $kjParsed['study_program'];
                 }
             }
 
-            // 2. Match by Kode Kampus (e.g. 'D2', 'A1', 'E1', 'B2/B4', etc.)
-            if (! $matchedCampus && $rowCampusCode !== '') {
-                $cleanCode = strtoupper(str_replace([' ', '-', '_'], '', $rowCampusCode));
-                foreach ($campuses as $c) {
-                    $cCode = strtoupper(str_replace([' ', '-', '_'], '', (string) ($c['campus_code'] ?? '')));
-                    if ($cCode !== '') {
-                        if ($cCode === $cleanCode || str_contains($cCode, $cleanCode) || str_contains($cleanCode, $cCode)) {
-                            $matchedCampus = $c;
-                            break;
-                        }
-                    }
-                }
+            $regNo = trim((string) ($item['registration_no'] ?? '')) ?: null;
+            $registeredAt = $this->normalizeImportDate((string) ($item['registered_at'] ?? ''));
+            $status = trim((string) ($item['status'] ?? ''));
+            if ($status === '') {
+                $status = match ($defaultStage) {
+                    'pendaftar' => 'Pendaftar (Proses PMB)',
+                    'daftar_ulang' => 'Mahasiswa Baru (Daftar Ulang)',
+                    default => 'Mahasiswa Baru (Daftar Ulang)',
+                };
             }
 
-            // 3. Match by Nama Kampus / Raw Campus Text
-            if (! $matchedCampus && $rawCampus !== '') {
-                $cleanRaw = strtolower(trim(preg_replace('/^(ubsi|unm)?\s*(kampus)?\s*/i', '', $rawCampus)));
-                foreach ($campuses as $c) {
-                    $cName = strtolower((string) ($c['name'] ?? ''));
-                    $cClean = strtolower(trim(preg_replace('/^(ubsi|unm)?\s*(kampus)?\s*/i', '', $cName)));
-                    $cUbsi = trim((string) ($c['kode_ubsi'] ?? ''));
-                    $cCode = strtolower(trim((string) ($c['campus_code'] ?? '')));
-
-                    if (
-                        strcasecmp($cName, $rawCampus) === 0 ||
-                        ($cleanRaw !== '' && (str_contains($cClean, $cleanRaw) || str_contains($cleanRaw, $cClean))) ||
-                        ($cUbsi !== '' && strcasecmp($cUbsi, $rawCampus) === 0) ||
-                        ($cCode !== '' && strcasecmp($cCode, $rawCampus) === 0)
-                    ) {
-                        $matchedCampus = $c;
-                        break;
-                    }
-                }
-            }
-
-            // 4. Fallback to default campus selected on form
-            if (! $matchedCampus && $defaultCampusId !== null) {
-                foreach ($campuses as $c) {
-                    if ((int) $c['id'] === $defaultCampusId) {
-                        $matchedCampus = $c;
-                        break;
-                    }
-                }
-            }
+            $rowKodeUbsi = trim((string) ($item['kode_ubsi'] ?? ''));
+            $rowCampusCode = trim((string) ($item['campus_code'] ?? ''));
+            $matchedCampus = $this->matchOneCampusByHints($campuses, $rowKodeUbsi, $rowCampusCode, $rawCampus, $defaultCampusId);
 
             $campusId = $matchedCampus ? (int) $matchedCampus['id'] : null;
             $savedKodeUbsi = $matchedCampus ? ($matchedCampus['kode_ubsi'] ?? null) : ($rowKodeUbsi ?: null);
             $savedCampusCode = $matchedCampus ? ($matchedCampus['campus_code'] ?? null) : ($rowCampusCode ?: null);
 
-            // Find or create school report
+            // Match school report (preferring selected target or matching campus first)
             $school = null;
-            if (! empty($npsn)) {
-                $school = $schoolModel
-                    ->where('npsn', $npsn)
-                    ->where('pmb_period', $pmbPeriod)
-                    ->first();
+            if ($defaultSchool && trim((string) ($item['school_name'] ?? '')) === '') {
+                $school = $defaultSchool;
+            }
+            if (! $school && $npsn !== '' && $campusId !== null) {
+                $school = $schoolModel->where('npsn', $npsn)->where('pmb_period', $rowPeriod)->where('campus_id', $campusId)->first();
+            }
+            if (! $school && $npsn !== '') {
+                $school = $schoolModel->where('npsn', $npsn)->where('pmb_period', $rowPeriod)->first();
+            }
+            if (! $school && $campusId !== null) {
+                $school = $schoolModel->where('school_name', $schoolName)->where('pmb_period', $rowPeriod)->where('campus_id', $campusId)->first();
             }
             if (! $school) {
-                $school = $schoolModel
-                    ->where('school_name', $schoolName)
-                    ->where('pmb_period', $pmbPeriod)
-                    ->first();
+                $school = $schoolModel->where('school_name', $schoolName)->where('pmb_period', $rowPeriod)->first();
             }
 
-            $schoolReportId = null;
             if ($school) {
                 $schoolReportId = (int) $school['id'];
                 if ($campusId !== null && empty($school['campus_id'])) {
                     $schoolModel->update($schoolReportId, ['campus_id' => $campusId]);
                 }
             } else {
-                // Auto create school in Sixty School report
                 $schoolReportId = (int) $schoolModel->insert([
                     'school_name' => $schoolName,
-                    'npsn' => $npsn ?: null,
-                    'pmb_period' => $pmbPeriod,
+                    'npsn' => $npsn !== '' ? $npsn : null,
+                    'pmb_period' => $rowPeriod,
                     'campus_id' => $campusId,
                     'school_type' => 'SMA',
                     'school_status' => 'Negeri',
                     'teacher_name' => 'Kepala Sekolah',
-                    'phone' => $phone ?: '-',
+                    'phone' => $phone !== '' ? $phone : '-',
                     'position' => 'Kepala Sekolah',
                     'status' => 'Aktif',
                     'pmb_count' => 0,
@@ -9947,66 +10048,617 @@ class EventSuite extends BaseController
 
             $affectedSchoolIds[$schoolReportId] = true;
 
-            // Insert student
-            $studentModel->insert([
+            // Duplicate-safe upsert within same school_report_id
+            $existing = null;
+            if ($regNo !== null) {
+                $existing = $studentModel
+                    ->where('school_report_id', $schoolReportId)
+                    ->where('registration_no', $regNo)
+                    ->first();
+            }
+            if (! $existing) {
+                $candidates = $studentModel
+                    ->where('school_report_id', $schoolReportId)
+                    ->where('pmb_period', $rowPeriod)
+                    ->findAll();
+                foreach ($candidates as $cand) {
+                    if (strcasecmp(trim((string) ($cand['student_name'] ?? '')), $studentName) === 0) {
+                        $existing = $cand;
+                        break;
+                    }
+                }
+            }
+
+            $payload = [
                 'school_report_id' => $schoolReportId,
                 'school_name' => $schoolName,
-                'npsn' => $npsn ?: null,
-                'pmb_period' => $pmbPeriod,
+                'npsn' => $npsn !== '' ? $npsn : null,
+                'pmb_period' => $rowPeriod,
                 'student_name' => $studentName,
                 'registration_no' => $regNo,
-                'student_phone' => $phone,
-                'student_email' => $email,
-                'study_program' => $prodi,
-                'campus_id' => $campusId,
-                'kode_ubsi' => $savedKodeUbsi,
-                'campus_code' => $savedCampusCode,
+                'registered_at' => $registeredAt ?: ($existing['registered_at'] ?? null),
+                'student_phone' => $phone !== '' ? $phone : ($existing['student_phone'] ?? null),
+                'student_email' => $email !== '' ? $email : ($existing['student_email'] ?? null),
+                'study_program' => $prodi !== '' ? $prodi : ($existing['study_program'] ?? null),
+                'campus_id' => $campusId ?? ($existing['campus_id'] ?? null),
+                'kode_ubsi' => $savedKodeUbsi ?: ($existing['kode_ubsi'] ?? null),
+                'campus_code' => $savedCampusCode ?: ($existing['campus_code'] ?? null),
                 'status' => $status,
                 'batch_name' => $batchName,
-                'created_by' => $userId,
-            ]);
+            ];
 
-            $insertedCount++;
+            if ($existing) {
+                $studentModel->update((int) $existing['id'], $payload);
+                $updatedCount++;
+            } else {
+                $payload['created_by'] = $userId;
+                $studentModel->insert($payload);
+                $insertedCount++;
+            }
         }
 
-        // Recalculate PMB count for all affected schools
+        // Recalculate total PMB count for all affected schools
         foreach (array_keys($affectedSchoolIds) as $schId) {
-            $totalCount = $studentModel
-                ->where('school_report_id', $schId)
-                ->where('pmb_period', $pmbPeriod)
-                ->countAllResults();
+            $totalCount = $studentModel->where('school_report_id', $schId)->countAllResults();
             $schoolModel->update($schId, ['pmb_count' => $totalCount]);
         }
 
         $schoolCount = count($affectedSchoolIds);
-        return redirect()->to(site_url('one-campus/schools?pmb_period=' . urlencode($pmbPeriod) . '&sort=pmb_desc'))
-            ->with('success', "Sukses! Berhasil mengunggah {$insertedCount} data mahasiswa baru untuk {$schoolCount} sekolah pada klaster {$pmbPeriod}. Jumlah PMB sekolah otomatis diperbarui!");
+        return redirect()->to(site_url('one-campus/schools?pmb_period=' . urlencode($pmbPeriod) . '&sort=du_desc'))
+            ->with('success', "Sukses! {$insertedCount} data baru ditambahkan dan {$updatedCount} data diperbarui untuk {$schoolCount} sekolah (klaster {$pmbPeriod}).");
+    }
+
+    /**
+     * @return array{phone: string, email: string}
+     */
+    private function parseKontakField(string $kontak): array
+    {
+        $clean = trim($kontak);
+        if ($clean === '' || $clean === '-') {
+            return ['phone' => '', 'email' => ''];
+        }
+
+        $email = '';
+        if (preg_match('/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', $clean, $em)) {
+            $email = trim($em[0]);
+            $clean = trim(str_replace($em[0], '', $clean));
+        }
+
+        $phone = '';
+        if (preg_match('/(\+?\d[\d\s\-]{7,16}\d)/', $clean, $pm)) {
+            $phone = preg_replace('/\s+/', '', $pm[1]) ?? trim($pm[1]);
+        }
+
+        return ['phone' => $phone, 'email' => $email];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $campuses
+     * @return array{campus_raw: string, study_program: string}
+     */
+    private function parseKampusJurusanField(string $combined, array $campuses): array
+    {
+        $val = trim($combined);
+        if ($val === '' || $val === '-') {
+            return ['campus_raw' => '', 'study_program' => ''];
+        }
+
+        foreach (['/', '|', ' - '] as $sep) {
+            if (str_contains($val, $sep)) {
+                $parts = explode($sep, $val, 2);
+                $left = trim((string) ($parts[0] ?? ''));
+                $right = trim((string) ($parts[1] ?? ''));
+                return ['campus_raw' => $left, 'study_program' => $right];
+            }
+        }
+
+        // Check if value directly matches a known campus name
+        if ($this->matchOneCampusByHints($campuses, '', '', $val, null) !== null) {
+            return ['campus_raw' => $val, 'study_program' => ''];
+        }
+
+        return ['campus_raw' => '', 'study_program' => $val];
+    }
+
+    /**
+     * @param  array<int, array<string, mixed>>  $campuses
+     * @return array<string, mixed>|null
+     */
+    private function matchOneCampusByHints(array $campuses, string $kodeUbsi, string $campusCode, string $rawCampus, ?int $defaultCampusId): ?array
+    {
+        if ($kodeUbsi !== '') {
+            $cleanUbsi = ltrim($kodeUbsi, '0');
+            if ($cleanUbsi === '') {
+                $cleanUbsi = '0';
+            }
+            foreach ($campuses as $c) {
+                $cUbsi = trim((string) ($c['kode_ubsi'] ?? ''));
+                if ($cUbsi !== '') {
+                    $cClean = ltrim($cUbsi, '0');
+                    if ($cClean === '') {
+                        $cClean = '0';
+                    }
+                    if (strcasecmp($cUbsi, $kodeUbsi) === 0 || $cleanUbsi === $cClean) {
+                        return $c;
+                    }
+                }
+            }
+        }
+
+        if ($campusCode !== '') {
+            $cleanCode = strtoupper(str_replace([' ', '-', '_'], '', $campusCode));
+            foreach ($campuses as $c) {
+                $cCode = strtoupper(str_replace([' ', '-', '_'], '', (string) ($c['campus_code'] ?? '')));
+                if ($cCode !== '' && ($cCode === $cleanCode || str_contains($cCode, $cleanCode) || str_contains($cleanCode, $cCode))) {
+                    return $c;
+                }
+            }
+        }
+
+        if ($rawCampus !== '') {
+            $cleanRaw = strtolower(trim(preg_replace('/^(ubsi|unm)?\s*(kampus)?\s*/i', '', $rawCampus)));
+            foreach ($campuses as $c) {
+                $cName = strtolower((string) ($c['name'] ?? ''));
+                $cClean = strtolower(trim(preg_replace('/^(ubsi|unm)?\s*(kampus)?\s*/i', '', $cName)));
+                $cUbsi = trim((string) ($c['kode_ubsi'] ?? ''));
+                $cCode = strtolower(trim((string) ($c['campus_code'] ?? '')));
+
+                if (
+                    strcasecmp($cName, $rawCampus) === 0 ||
+                    ($cleanRaw !== '' && (str_contains($cClean, $cleanRaw) || str_contains($cleanRaw, $cClean))) ||
+                    ($cUbsi !== '' && strcasecmp($cUbsi, $rawCampus) === 0) ||
+                    ($cCode !== '' && strcasecmp($cCode, $rawCampus) === 0)
+                ) {
+                    return $c;
+                }
+            }
+        }
+
+        if ($defaultCampusId !== null) {
+            foreach ($campuses as $c) {
+                if ((int) ($c['id'] ?? 0) === $defaultCampusId) {
+                    return $c;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    private function oneCampusStudentCountsBySchool(array $schoolIds, ?int $campusFilterId = null): array
+    {
+        \App\Models\OneCampusPmbStudentModel::ensureRegisteredAtColumnOnce();
+
+        $ids = array_values(array_unique(array_filter(array_map('intval', $schoolIds), static fn (int $id): bool => $id > 0)));
+        if ($ids === []) {
+            return [];
+        }
+
+        $rows = (new \App\Models\OneCampusPmbStudentModel())
+            ->select('one_campus_pmb_students.school_report_id, one_campus_pmb_students.status, one_campus_pmb_students.campus_id, one_campus_school_reports.campus_id AS school_campus_id')
+            ->join('one_campus_school_reports', 'one_campus_school_reports.id = one_campus_pmb_students.school_report_id', 'left')
+            ->whereIn('one_campus_pmb_students.school_report_id', $ids)
+            ->findAll();
+
+        $map = [];
+        foreach ($rows as $row) {
+            if ($campusFilterId !== null && $campusFilterId > 0) {
+                $rowCid = (int) ($row['campus_id'] ?? 0);
+                $schoolCid = (int) ($row['school_campus_id'] ?? 0);
+                if ($rowCid > 0) {
+                    if ($rowCid !== $campusFilterId) {
+                        continue;
+                    }
+                } elseif ($schoolCid !== $campusFilterId) {
+                    continue;
+                }
+            }
+
+            $sid = (int) ($row['school_report_id'] ?? 0);
+            if ($sid <= 0) {
+                continue;
+            }
+            if (! isset($map[$sid])) {
+                $map[$sid] = ['pendaftar' => 0, 'daftar_ulang' => 0, 'total' => 0];
+            }
+            $stage = \App\Models\OneCampusPmbStudentModel::classifyStage((string) ($row['status'] ?? ''));
+            $map[$sid][$stage]++;
+            $map[$sid]['total']++;
+        }
+
+        return $map;
+    }
+
+    private function formatOneCampusStudentRow(array $row, array $school): array
+    {
+        $rawStatus = trim((string) ($row['status'] ?? ''));
+        $stage = \App\Models\OneCampusPmbStudentModel::classifyStage($rawStatus);
+        if ($rawStatus === '') {
+            $rawStatus = $stage === 'pendaftar' ? 'Pendaftar (Proses PMB)' : 'Mahasiswa Baru (Daftar Ulang)';
+        }
+
+        $phone = trim((string) ($row['student_phone'] ?? ''));
+        $email = trim((string) ($row['student_email'] ?? ''));
+        $kontakParts = array_values(array_filter([$phone !== '' && $phone !== '-' ? $phone : '', $email !== '' && $email !== '-' ? $email : '']));
+
+        $regRaw = trim((string) ($row['registered_at'] ?? ''));
+        if ($regRaw === '') {
+            $regRaw = trim((string) ($row['created_at'] ?? ''));
+        }
+        $regTs = $regRaw !== '' ? strtotime($regRaw) : false;
+        $tglReg = $regTs !== false ? date('d-m-Y', $regTs) : '-';
+
+        return [
+            'id' => (int) ($row['id'] ?? 0),
+            'school_report_id' => (int) ($row['school_report_id'] ?? ($school['id'] ?? 0)),
+            'student_name' => (string) ($row['student_name'] ?? '-'),
+            'registration_no' => (string) ($row['registration_no'] ?? '-'),
+            'student_phone' => $phone !== '' ? $phone : '-',
+            'student_email' => $email !== '' ? $email : '-',
+            'kontak' => $kontakParts !== [] ? implode(' · ', $kontakParts) : '-',
+            'pmb_period' => trim((string) ($row['pmb_period'] ?? '')) ?: (string) ($school['pmb_period'] ?? '-'),
+            'batch_name' => (string) ($row['batch_name'] ?? ''),
+            'campus_id' => isset($row['campus_id']) ? (int) $row['campus_id'] : null,
+            'campus_name' => (string) ($row['campus_name'] ?? '-'),
+            'campus_kode_kampus' => (string) ($row['campus_kode_kampus'] ?? ($row['campus_code'] ?? '')),
+            'campus_kode_ubsi' => (string) ($row['campus_kode_ubsi'] ?? ($row['kode_ubsi'] ?? '')),
+            'campus_code' => (string) ($row['campus_code'] ?? ($row['campus_kode_kampus'] ?? '')),
+            'kode_ubsi' => (string) ($row['kode_ubsi'] ?? ($row['campus_kode_ubsi'] ?? '')),
+            'study_program' => trim((string) ($row['study_program'] ?? '')) ?: '-',
+            'registered_at' => (string) ($row['registered_at'] ?? ''),
+            'created_at' => (string) ($row['created_at'] ?? ''),
+            'tgl_reg' => $tglReg,
+            'status' => $rawStatus,
+            'stage' => $stage,
+        ];
+    }
+
+    private function computeCampusScopedStudentsData(int $id, array $school, ?int $requestedCampusId = null, string $jurusanFilter = ''): array
+    {
+        $campusScope = $this->currentOneCampusScope();
+        $campusLocked = $campusScope !== null && $campusScope > 0;
+        $effectiveCampusId = $campusLocked
+            ? $campusScope
+            : (($requestedCampusId !== null && $requestedCampusId > 0) ? $requestedCampusId : null);
+
+        $studentsRaw = (new \App\Models\OneCampusPmbStudentModel())
+            ->withDetails()
+            ->where('one_campus_pmb_students.school_report_id', $id)
+            ->orderBy('one_campus_pmb_students.registered_at', 'DESC')
+            ->orderBy('one_campus_pmb_students.created_at', 'DESC')
+            ->orderBy('one_campus_pmb_students.student_name', 'ASC')
+            ->findAll();
+
+        $schoolCampusId = (int) ($school['campus_id'] ?? 0);
+        $formattedAll = [];
+        foreach ($studentsRaw as $row) {
+            $rowCid = (int) ($row['campus_id'] ?? 0);
+            if ($campusLocked) {
+                if ($rowCid > 0) {
+                    if ($rowCid !== $campusScope) {
+                        continue;
+                    }
+                } elseif ($schoolCampusId !== $campusScope) {
+                    continue;
+                }
+            }
+            $formattedAll[] = $this->formatOneCampusStudentRow($row, $school);
+        }
+
+        // Distinct campuses & jurusans available in scope, plus grouped Kampus/Jurusan counts
+        $campusMap = [];
+        $jurusanMap = [];
+        $summaryGroups = [];
+        foreach ($formattedAll as $st) {
+            $cid = (int) ($st['campus_id'] ?? 0);
+            $cName = trim((string) ($st['campus_name'] ?? ''));
+            if ($cid > 0 && $cName !== '' && $cName !== '-') {
+                $campusMap[$cid] = ['id' => $cid, 'name' => $cName];
+            }
+            $jur = trim((string) ($st['study_program'] ?? ''));
+            if ($jur !== '' && $jur !== '-') {
+                $jurusanMap[strtolower($jur)] = $jur;
+            }
+
+            if ($effectiveCampusId !== null) {
+                $stCid = (int) ($st['campus_id'] ?? 0);
+                if ($stCid > 0 ? $stCid !== $effectiveCampusId : $schoolCampusId !== $effectiveCampusId) {
+                    continue;
+                }
+            }
+
+            $groupKey = $cid . '|' . strtolower($jur);
+            if (! isset($summaryGroups[$groupKey])) {
+                $summaryGroups[$groupKey] = [
+                    'campus_id' => $cid,
+                    'campus_name' => ($cName !== '' && $cName !== '-') ? $cName : ($school['campus_name'] ?? '-'),
+                    'study_program' => ($jur !== '' && $jur !== '-') ? $jur : '-',
+                    'pendaftar' => 0,
+                    'daftar_ulang' => 0,
+                    'total' => 0,
+                ];
+            }
+            $summaryGroups[$groupKey][$st['stage']]++;
+            $summaryGroups[$groupKey]['total']++;
+        }
+
+        $availableCampuses = array_values($campusMap);
+        usort($availableCampuses, static fn (array $a, array $b): int => strcasecmp($a['name'], $b['name']));
+        $availableJurusans = array_values($jurusanMap);
+        natcasesort($availableJurusans);
+        $availableJurusans = array_values($availableJurusans);
+
+        $kampusJurusanSummary = array_values($summaryGroups);
+        usort($kampusJurusanSummary, static fn (array $a, array $b): int => ($b['total'] <=> $a['total']) ?: strcasecmp($a['campus_name'] . $a['study_program'], $b['campus_name'] . $b['study_program']));
+
+        $jurusanNorm = strtolower(trim($jurusanFilter));
+        $filtered = [];
+        $pendaftar = [];
+        $daftarUlang = [];
+        foreach ($formattedAll as $st) {
+            if ($effectiveCampusId !== null) {
+                $stCid = (int) ($st['campus_id'] ?? 0);
+                if ($stCid > 0 ? $stCid !== $effectiveCampusId : $schoolCampusId !== $effectiveCampusId) {
+                    continue;
+                }
+            }
+            if ($jurusanNorm !== '' && strtolower(trim((string) ($st['study_program'] ?? ''))) !== $jurusanNorm) {
+                continue;
+            }
+            $filtered[] = $st;
+            if ($st['stage'] === 'pendaftar') {
+                $pendaftar[] = $st;
+            } else {
+                $daftarUlang[] = $st;
+            }
+        }
+
+        return [
+            'campus_locked' => $campusLocked,
+            'active_campus_id' => $effectiveCampusId,
+            'selected_jurusan' => $jurusanFilter,
+            'available_campuses' => $availableCampuses,
+            'available_jurusans' => $availableJurusans,
+            'kampus_jurusan_summary' => $kampusJurusanSummary,
+            'all' => $filtered,
+            'pendaftar' => $pendaftar,
+            'daftar_ulang' => $daftarUlang,
+        ];
     }
 
     public function oneCampusSchoolStudents(int $id)
     {
-        $school = (new \App\Models\OneCampusSchoolReportModel())->find($id);
+        \App\Models\OneCampusPmbStudentModel::ensureRegisteredAtColumnOnce();
+
+        $school = (new \App\Models\OneCampusSchoolReportModel())->withCampus()->find($id);
         if (! $school) {
             return $this->response->setJSON(['status' => 'error', 'message' => 'Data sekolah tidak ditemukan.']);
         }
 
-        $students = (new \App\Models\OneCampusPmbStudentModel())
-            ->withDetails()
-            ->where('one_campus_pmb_students.school_report_id', $id)
-            ->orderBy('one_campus_pmb_students.student_name', 'ASC')
-            ->findAll();
+        $requestedCampusId = (int) ($this->request->getGet('campus_id') ?? 0) ?: null;
+        $jurusanFilter = trim((string) ($this->request->getGet('jurusan') ?? ''));
+        $scoped = $this->computeCampusScopedStudentsData($id, $school, $requestedCampusId, $jurusanFilter);
+
+        $visibleCampuses = $this->visibleOneCampusCampuses((new CampusModel())->orderBy('name', 'ASC')->findAll());
+        $campusOptions = array_map(static fn (array $c): array => [
+            'id' => (int) ($c['id'] ?? 0),
+            'name' => (string) ($c['name'] ?? ''),
+            'kode_ubsi' => (string) ($c['kode_ubsi'] ?? ''),
+            'campus_code' => (string) ($c['campus_code'] ?? ''),
+        ], $visibleCampuses);
 
         return $this->response->setJSON([
             'status' => 'success',
             'school' => [
-                'id' => $school['id'],
-                'school_name' => $school['school_name'],
-                'npsn' => $school['npsn'] ?? '-',
-                'pmb_period' => $school['pmb_period'],
-                'pmb_count' => count($students),
+                'id' => (int) $school['id'],
+                'school_name' => (string) ($school['school_name'] ?? ''),
+                'npsn' => (string) ($school['npsn'] ?? '-'),
+                'city' => (string) ($school['city'] ?? '-'),
+                'campus_id' => isset($school['campus_id']) ? (int) $school['campus_id'] : null,
+                'campus_name' => (string) ($school['campus_name'] ?? '-'),
+                'pmb_period' => (string) ($school['pmb_period'] ?? '-'),
+                'bjs_status' => (string) ($school['bjs_status'] ?? 'Belum Aktif'),
+                'bjs_verifier_name' => (string) ($school['bjs_verifier_name'] ?? ''),
+                'bjs_verified_at' => (string) ($school['bjs_verified_at'] ?? ''),
+                'pmb_count' => count($scoped['all']),
+                'pendaftar_count' => count($scoped['pendaftar']),
+                'daftar_ulang_count' => count($scoped['daftar_ulang']),
+                'print_url' => site_url('one-campus/schools/' . (int) $school['id'] . '/students/print'),
             ],
-            'students' => $students,
+            'counts' => [
+                'pendaftar' => count($scoped['pendaftar']),
+                'daftar_ulang' => count($scoped['daftar_ulang']),
+                'total' => count($scoped['all']),
+            ],
+            'campus_locked' => $scoped['campus_locked'],
+            'active_campus_id' => $scoped['active_campus_id'],
+            'selected_jurusan' => $scoped['selected_jurusan'],
+            'available_campuses' => $scoped['available_campuses'],
+            'available_jurusans' => $scoped['available_jurusans'],
+            'kampus_jurusan_summary' => $scoped['kampus_jurusan_summary'],
+            'pendaftar' => $scoped['pendaftar'],
+            'daftar_ulang' => $scoped['daftar_ulang'],
+            'students' => $scoped['all'],
+            'can_manage' => $this->canUploadOneCampusPmbData(),
+            'campuses' => $campusOptions,
         ]);
+    }
+
+    public function printOneCampusSchoolStudents(int $id)
+    {
+        \App\Models\OneCampusPmbStudentModel::ensureRegisteredAtColumnOnce();
+
+        $school = (new \App\Models\OneCampusSchoolReportModel())->withCampus()->find($id);
+        if (! $school) {
+            return redirect()->to(site_url('one-campus/schools'))->with('error', 'Data sekolah tidak ditemukan.');
+        }
+
+        $requestedCampusId = (int) ($this->request->getGet('campus_id') ?? 0) ?: null;
+        $jurusanFilter = trim((string) ($this->request->getGet('jurusan') ?? ''));
+        $scoped = $this->computeCampusScopedStudentsData($id, $school, $requestedCampusId, $jurusanFilter);
+
+        $activeCampusName = '';
+        if ($scoped['active_campus_id'] !== null) {
+            $allCampuses = (new CampusModel())->findAll();
+            $activeCampusName = (string) ($this->campusNameById($allCampuses, $scoped['active_campus_id']) ?? '');
+        }
+
+        $tab = strtolower(trim((string) ($this->request->getGet('tab') ?? 'all')));
+        if (! in_array($tab, ['all', 'daftar_ulang', 'pendaftar'], true)) {
+            $tab = 'all';
+        }
+        $autoprint = trim((string) ($this->request->getGet('autoprint') ?? '')) === '1';
+
+        return view('pages.one_campus_school_students_print', [
+            'school' => $school,
+            'daftarUlang' => $scoped['daftar_ulang'],
+            'pendaftar' => $scoped['pendaftar'],
+            'selectedTab' => $tab,
+            'autoprint' => $autoprint,
+            'activeCampusId' => $scoped['active_campus_id'],
+            'activeCampusName' => $activeCampusName,
+            'selectedJurusan' => $jurusanFilter,
+            'kampusJurusanSummary' => $scoped['kampus_jurusan_summary'],
+            'availableCampuses' => $scoped['available_campuses'],
+            'availableJurusans' => $scoped['available_jurusans'],
+            'campusLocked' => $scoped['campus_locked'],
+            'printedAt' => date('d M Y, H:i') . ' WIB',
+        ]);
+    }
+
+    public function storeOneCampusSchoolStudent(int $id)
+    {
+        \App\Models\OneCampusPmbStudentModel::ensureRegisteredAtColumnOnce();
+
+        $school = (new \App\Models\OneCampusSchoolReportModel())->withCampus()->find($id);
+        $isAjax = request()->expectsJson() || request()->ajax() || str_contains(strtolower((string) request()->header('Accept', '')), 'application/json');
+
+        if (! $school || ! $this->canUploadOneCampusPmbData()) {
+            $errMsg = ! $school ? 'Data sekolah tidak ditemukan.' : 'Hanya Admin yang berhak menambahkan atau mengelola data Pendaftar & Mahasiswa Daftar Ulang.';
+            if ($isAjax) {
+                return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'message' => $errMsg]);
+            }
+            return redirect()->back()->with('error', $errMsg);
+        }
+
+        $rules = [
+            'student_name' => 'required|max_length[160]',
+            'stage' => 'required|in_list[pendaftar,daftar_ulang]',
+            'registration_no' => 'permit_empty|max_length[60]',
+            'registered_at' => 'permit_empty|valid_date[Y-m-d]',
+            'student_phone' => 'permit_empty|max_length[40]',
+            'student_email' => 'permit_empty|valid_email|max_length[160]',
+            'study_program' => 'permit_empty|max_length[120]',
+            'campus_id' => 'permit_empty|is_natural_no_zero',
+            'status_label' => 'permit_empty|max_length[50]',
+        ];
+
+        if (! $this->validate($rules)) {
+            $errMsg = implode(' ', $this->validator->getErrors());
+            if ($isAjax) {
+                return $this->response->setStatusCode(422)->setJSON(['status' => 'error', 'message' => $errMsg]);
+            }
+            return redirect()->back()->withInput()->with('error', $errMsg);
+        }
+
+        $stage = trim((string) $this->request->getPost('stage'));
+        $customStatus = trim((string) $this->request->getPost('status_label'));
+        $statusText = $customStatus !== ''
+            ? $customStatus
+            : ($stage === 'pendaftar' ? 'Pendaftar (Proses PMB)' : 'Mahasiswa Baru (Daftar Ulang)');
+
+        $campusId = (int) ($this->request->getPost('campus_id') ?: ($school['campus_id'] ?? 0)) ?: null;
+        $campus = $campusId ? (new CampusModel())->find($campusId) : null;
+        $registeredAt = trim((string) $this->request->getPost('registered_at')) ?: date('Y-m-d');
+        $pmbPeriod = (string) ($school['pmb_period'] ?? \App\Models\SystemSettingModel::getSetting('one_campus_default_pmb_period', 'Agustus 2026 - September 2027'));
+
+        $studentModel = new \App\Models\OneCampusPmbStudentModel();
+        $newId = (int) $studentModel->insert([
+            'school_report_id' => $id,
+            'school_name' => (string) ($school['school_name'] ?? ''),
+            'npsn' => $school['npsn'] ?: null,
+            'pmb_period' => $pmbPeriod,
+            'student_name' => trim((string) $this->request->getPost('student_name')),
+            'registration_no' => trim((string) $this->request->getPost('registration_no')) ?: null,
+            'registered_at' => $registeredAt,
+            'student_phone' => trim((string) $this->request->getPost('student_phone')) ?: null,
+            'student_email' => trim((string) $this->request->getPost('student_email')) ?: null,
+            'study_program' => trim((string) $this->request->getPost('study_program')) ?: null,
+            'campus_id' => $campusId,
+            'kode_ubsi' => $campus ? ($campus['kode_ubsi'] ?? null) : null,
+            'campus_code' => $campus ? ($campus['campus_code'] ?? null) : null,
+            'status' => $statusText,
+            'batch_name' => 'Input Manual',
+            'created_by' => (int) (session('user.id') ?: 1),
+        ], true);
+
+        $allCount = $studentModel->where('school_report_id', $id)->countAllResults();
+        (new \App\Models\OneCampusSchoolReportModel())->update($id, ['pmb_count' => $allCount]);
+
+        $countsMap = $this->oneCampusStudentCountsBySchool([$id]);
+        $counts = $countsMap[$id] ?? ['pendaftar' => 0, 'daftar_ulang' => 0, 'total' => $allCount];
+        $createdRow = $studentModel->withDetails()->find($newId);
+
+        if ($isAjax) {
+            return $this->response->setJSON([
+                'status' => 'success',
+                'message' => 'Data mahasiswa berhasil ditambahkan.',
+                'counts' => $counts,
+                'student' => $createdRow ? $this->formatOneCampusStudentRow($createdRow, $school) : null,
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Data mahasiswa berhasil ditambahkan.');
+    }
+
+    public function updateOneCampusStudentStatus(int $id)
+    {
+        \App\Models\OneCampusPmbStudentModel::ensureRegisteredAtColumnOnce();
+
+        $studentModel = new \App\Models\OneCampusPmbStudentModel();
+        $student = $studentModel->find($id);
+        $isAjax = request()->expectsJson() || request()->ajax() || str_contains(strtolower((string) request()->header('Accept', '')), 'application/json');
+
+        if (! $student) {
+            if ($isAjax) {
+                return $this->response->setStatusCode(404)->setJSON(['status' => 'error', 'message' => 'Data mahasiswa tidak ditemukan.']);
+            }
+            return redirect()->back()->with('error', 'Data mahasiswa tidak ditemukan.');
+        }
+
+        $schoolId = (int) ($student['school_report_id'] ?? 0);
+        $school = (new \App\Models\OneCampusSchoolReportModel())->find($schoolId);
+        if (! $school || ! $this->canUploadOneCampusPmbData()) {
+            $errMsg = 'Hanya Admin yang berhak mengubah status data Pendaftar & Mahasiswa Daftar Ulang.';
+            if ($isAjax) {
+                return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'message' => $errMsg]);
+            }
+            return redirect()->back()->with('error', $errMsg);
+        }
+
+        $stage = trim((string) ($this->request->getPost('stage') ?? ''));
+        if (! in_array($stage, ['pendaftar', 'daftar_ulang'], true)) {
+            $currentStage = \App\Models\OneCampusPmbStudentModel::classifyStage((string) ($student['status'] ?? ''));
+            $stage = $currentStage === 'pendaftar' ? 'daftar_ulang' : 'pendaftar';
+        }
+
+        $newStatus = $stage === 'pendaftar' ? 'Pendaftar (Proses PMB)' : 'Mahasiswa Baru (Daftar Ulang)';
+        $studentModel->update($id, ['status' => $newStatus]);
+
+        $countsMap = $this->oneCampusStudentCountsBySchool([$schoolId]);
+        $counts = $countsMap[$schoolId] ?? ['pendaftar' => 0, 'daftar_ulang' => 0, 'total' => 0];
+
+        if ($isAjax) {
+            return $this->response->setJSON([
+                'status' => 'success',
+                'message' => 'Status diperbarui menjadi ' . $newStatus,
+                'stage' => $stage,
+                'new_status' => $newStatus,
+                'counts' => $counts,
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Status mahasiswa diperbarui menjadi ' . $newStatus . '.');
     }
 
     public function lookupNationalSchool()
@@ -10088,21 +10740,42 @@ class EventSuite extends BaseController
     {
         $studentModel = new \App\Models\OneCampusPmbStudentModel();
         $student = $studentModel->find($id);
+        $isAjax = request()->expectsJson() || request()->ajax() || str_contains(strtolower((string) request()->header('Accept', '')), 'application/json');
+
         if (! $student) {
+            if ($isAjax) {
+                return $this->response->setStatusCode(404)->setJSON(['status' => 'error', 'message' => 'Data mahasiswa tidak ditemukan.']);
+            }
             return redirect()->back()->with('error', 'Data mahasiswa tidak ditemukan.');
         }
 
-        $schoolId = (int) $student['school_report_id'];
-        $pmbPeriod = (string) $student['pmb_period'];
+        $schoolId = (int) ($student['school_report_id'] ?? 0);
+        if (! $this->canUploadOneCampusPmbData()) {
+            $errMsg = 'Hanya Admin yang berhak menghapus data Pendaftar & Mahasiswa Daftar Ulang.';
+            if ($isAjax) {
+                return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'message' => $errMsg]);
+            }
+            return redirect()->back()->with('error', $errMsg);
+        }
 
         $studentModel->delete($id);
 
         if ($schoolId > 0) {
             $remaining = $studentModel
                 ->where('school_report_id', $schoolId)
-                ->where('pmb_period', $pmbPeriod)
                 ->countAllResults();
             (new \App\Models\OneCampusSchoolReportModel())->update($schoolId, ['pmb_count' => $remaining]);
+        }
+
+        $countsMap = $schoolId > 0 ? $this->oneCampusStudentCountsBySchool([$schoolId]) : [];
+        $counts = $countsMap[$schoolId] ?? ['pendaftar' => 0, 'daftar_ulang' => 0, 'total' => 0];
+
+        if ($isAjax) {
+            return $this->response->setJSON([
+                'status' => 'success',
+                'message' => 'Data mahasiswa ' . ($student['student_name'] ?? '') . ' berhasil dihapus.',
+                'counts' => $counts,
+            ]);
         }
 
         return redirect()->back()->with('success', 'Data mahasiswa ' . ($student['student_name'] ?? '') . ' berhasil dihapus.');

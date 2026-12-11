@@ -1067,12 +1067,14 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
             <button type="button" class="primary-button compact-button" onclick="const d = document.getElementById('drawer-add-school'); if (d) { d.open = true; d.scrollIntoView({ behavior: 'smooth', block: 'start' }); }" style="background: #0d9488; border-color: #0d9488; color: #ffffff; font-weight: 700; display: inline-flex; align-items: center; gap: 5px;">
                 <span>&#10010;</span> Tambah Sekolah
             </button>
-            <button type="button" class="primary-button compact-button" onclick="document.getElementById('dialog-upload-pmb').showModal()" style="background: #0284c7; border-color: #0284c7; color: #ffffff; font-weight: 700; display: inline-flex; align-items: center; gap: 6px;">
-                <span>&#128228;</span> Upload Data PMB (Excel)
-            </button>
-            <a href="<?= site_url('one-campus/pmb-template') ?>" class="ghost-button compact-button" style="color: #0d9488; border-color: #0d9488; display: inline-flex; align-items: center; gap: 4px;" title="Unduh template Excel untuk input data mahasiswa baru">
-                <span>&#128229;</span> Template Excel PMB
-            </a>
+            <?php if (! empty($canUploadPmbData)): ?>
+                <button type="button" class="primary-button compact-button" onclick="document.getElementById('dialog-upload-pmb').showModal()" style="background: #0284c7; border-color: #0284c7; color: #ffffff; font-weight: 700; display: inline-flex; align-items: center; gap: 6px;">
+                    <span>&#128228;</span> Upload Data PMB (Excel / PDF)
+                </button>
+                <a href="<?= site_url('one-campus/pmb-template') ?>" class="ghost-button compact-button" style="color: #0d9488; border-color: #0d9488; display: inline-flex; align-items: center; gap: 4px;" title="Unduh template Excel untuk input data Pendaftar &amp; Mahasiswa Daftar Ulang">
+                    <span>&#128229;</span> Template Excel PMB
+                </a>
+            <?php endif; ?>
         </div>
 
         <!-- Kontrol Filter Dokumen MoU & Sortir Ranking PMB -->
@@ -1134,10 +1136,16 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                     <th style="min-width: 170px;">Kontak PIC</th>
                     <th style="min-width: 140px;">Dokumen MoU</th>
                     <th style="min-width: 260px;">Status BJS &amp; Catatan Revisi</th>
-                    <th style="width: 96px;">
-                        <a href="<?= $baseSortUrl ?>&sort=<?= $selectedSort === 'pmb_desc' ? 'pmb_asc' : 'pmb_desc' ?>" style="color: inherit; text-decoration: none; display: inline-flex; align-items: center; gap: 4px;" title="Klik untuk mengurutkan perolehan PMB">
-                            PMB
-                            <span style="color: #0d9488; font-weight: 800;"><?= $selectedSort === 'pmb_desc' ? '&#9660;' : ($selectedSort === 'pmb_asc' ? '&#9650;' : '&#8645;') ?></span>
+                    <th style="width: 102px; text-align: center;">
+                        <a href="<?= $baseSortUrl . $sortKeepFilter ?>&sort=<?= $selectedSort === 'pendaftar_desc' ? 'pendaftar_asc' : 'pendaftar_desc' ?>" style="color: inherit; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px;" title="Klik untuk mengurutkan jumlah Pendaftar">
+                            Pendaftar
+                            <span style="color: #0284c7; font-weight: 800;"><?= $selectedSort === 'pendaftar_desc' ? '&#9660;' : ($selectedSort === 'pendaftar_asc' ? '&#9650;' : '&#8645;') ?></span>
+                        </a>
+                    </th>
+                    <th style="width: 138px; text-align: center;">
+                        <a href="<?= $baseSortUrl . $sortKeepFilter ?>&sort=<?= $selectedSort === 'du_desc' ? 'du_asc' : 'du_desc' ?>" style="color: inherit; text-decoration: none; display: inline-flex; align-items: center; justify-content: center; gap: 4px;" title="Klik untuk mengurutkan jumlah Mahasiswa Daftar Ulang">
+                            Mahasiswa Daftar Ulang
+                            <span style="color: #059669; font-weight: 800;"><?= $selectedSort === 'du_desc' ? '&#9660;' : ($selectedSort === 'du_asc' ? '&#9650;' : '&#8645;') ?></span>
                         </a>
                     </th>
                     <th style="width: 132px;">Aksi</th>
@@ -1370,17 +1378,35 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                                 <?php endif; ?>
                             </div>
                         </td>
-                        <td>
-                            <?php $pmbVal = (int) ($row['pmb_count'] ?? 0); ?>
-                            <?php if ($pmbVal > 0): ?>
-                                <button type="button" class="ghost-button compact-button" onclick="showSchoolStudents(<?= (int) $row['id'] ?>, '<?= esc($row['school_name'], 'js') ?>')" style="color: #0284c7; border-color: #7dd3fc; font-weight: 700; font-size: 0.78rem; display: inline-flex; align-items: center; gap: 4px; padding: 3px 8px; cursor: pointer;" title="Klik untuk melihat rincian nama mahasiswa baru dari sekolah ini">
-                                    <?php if ($selectedSort === 'pmb_desc'): ?>
-                                        <?= $index === 0 ? '&#129351; ' : ($index === 1 ? '&#129352; ' : ($index === 2 ? '&#129353; ' : '#' . ($index + 1) . ' ')) ?>
-                                    <?php endif; ?>
-                                    <strong><?= $pmbVal ?> Mhs</strong> &#128065;
+                        <?php
+                        $pendaftarVal = (int) ($row['pendaftar_count'] ?? 0);
+                        $daftarUlangVal = (int) ($row['daftar_ulang_count'] ?? 0);
+                        $pageCampusFilterArg = (int) ($selectedOneCampusId ?? 0);
+                        ?>
+                        <td style="text-align: center; vertical-align: middle;">
+                            <?php if ($isBjsActive): ?>
+                                <button type="button"
+                                        class="ocss-stat-count-btn is-pendaftar <?= $pendaftarVal > 0 ? 'has-value' : '' ?>"
+                                        data-school-pendaftar-count="<?= (int) $row['id'] ?>"
+                                        onclick="showSchoolStudents(<?= (int) $row['id'] ?>, '<?= esc($row['school_name'], 'js') ?>', 'pendaftar', <?= $pageCampusFilterArg ?>)"
+                                        title="Klik untuk melihat data Pendaftar (Proses di PMB UBSI) &amp; Cetak PDF">
+                                    <?= esc((string) $pendaftarVal) ?>
                                 </button>
                             <?php else: ?>
-                                <span class="ocss-muted-inline">0</span>
+                                <span class="ocss-muted-inline" title="Tersedia setelah status BJS Aktif">&mdash;</span>
+                            <?php endif; ?>
+                        </td>
+                        <td style="text-align: center; vertical-align: middle;">
+                            <?php if ($isBjsActive): ?>
+                                <button type="button"
+                                        class="ocss-stat-count-btn is-du <?= $daftarUlangVal > 0 ? 'has-value' : '' ?>"
+                                        data-school-du-count="<?= (int) $row['id'] ?>"
+                                        onclick="showSchoolStudents(<?= (int) $row['id'] ?>, '<?= esc($row['school_name'], 'js') ?>', 'daftar_ulang', <?= $pageCampusFilterArg ?>)"
+                                        title="Klik untuk melihat data Mahasiswa Baru (Sudah Daftar Ulang) &amp; Cetak PDF">
+                                    <?= esc((string) $daftarUlangVal) ?>
+                                </button>
+                            <?php else: ?>
+                                <span class="ocss-muted-inline" title="Tersedia setelah status BJS Aktif">&mdash;</span>
                             <?php endif; ?>
                         </td>
                         <td>
@@ -1402,7 +1428,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                 <?php endforeach; ?>
                 <?php if ($schoolReports === []): ?>
                     <tr data-empty-row>
-                        <td colspan="7"><span class="muted-note">Tidak ada rekap One Campus Sixty School untuk kampus atau klaster PMB ini.</span></td>
+                        <td colspan="8"><span class="muted-note">Tidak ada rekap One Campus Sixty School untuk kampus atau klaster PMB ini.</span></td>
                     </tr>
                 <?php endif; ?>
             </tbody>
@@ -1761,37 +1787,72 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
     </div>
 </dialog>
 
-<!-- ==================== MODAL 2: UPLOAD DATA PMB EXCEL ==================== -->
-<dialog id="dialog-upload-pmb" class="panel" style="max-width: 520px; width: 92%; border-radius: 12px; border: 1px solid var(--border-color, #cbd5e1); box-shadow: 0 10px 30px rgba(0,0,0,0.3); padding: 20px;">
+<?php if (! empty($canUploadPmbData)): ?>
+<!-- ==================== MODAL 2: UPLOAD DATA PMB EXCEL / PDF (KHUSUS ADMIN) ==================== -->
+<dialog id="dialog-upload-pmb" class="panel" style="max-width: 580px; width: 94%; border-radius: 12px; border: 1px solid var(--border-color, #cbd5e1); box-shadow: 0 10px 30px rgba(0,0,0,0.3); padding: 20px;">
     <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding-bottom: 8px; border-bottom: 1px solid var(--border-color, #e2e8f0);">
         <h3 style="margin: 0; font-size: 1.05rem; font-weight: 700; color: #0284c7; display: flex; align-items: center; gap: 6px;">
-            <span>📤</span> Upload Data PMB Sekolah (Excel)
+            <span>📤</span> Upload Data PMB Sekolah (Excel / PDF)
         </h3>
         <button type="button" class="ghost-button compact-button" onclick="document.getElementById('dialog-upload-pmb').close()">✕</button>
     </div>
     <form action="<?= site_url('one-campus/upload-pmb') ?>" method="post" enctype="multipart/form-data">
         <?= csrf_field() ?>
         <p style="font-size: 0.82rem; color: var(--text-muted, #64748b); margin-top: 0; margin-bottom: 14px;">
-            Unggah file Excel daftar mahasiswa baru untuk secara otomatis menghitung dan memperbarui <strong>Jumlah PMB</strong> per sekolah serta rincian mahasiswanya.
+            Khusus Admin: unggah file <strong>Excel (.xlsx/.xls/.csv)</strong> atau <strong>PDF (.pdf)</strong> daftar Pendaftar &amp; Mahasiswa Daftar Ulang. Data akan otomatis dikelompokkan per <strong>Kampus &amp; Jurusan</strong>.
         </p>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 12px;">
+            <label style="display: block;">
+                <span style="display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 4px;">Klaster PMB Target <span style="color: #ef4444;">*</span></span>
+                <select class="control" name="pmb_period" required>
+                    <?php foreach ($availablePmbPeriods as $pKey => $pLabel): ?>
+                        <option value="<?= esc($pKey) ?>" <?= ($selectedPmbPeriod === $pKey || ($selectedPmbPeriod === 'all' && $pKey === ($defaultPmbPeriod ?? 'Agustus 2026 - September 2027'))) ? 'selected' : '' ?>>
+                            <?= esc($pLabel) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </label>
+            <label style="display: block;">
+                <span style="display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 4px;">Default Kategori (Bila tanpa kolom Status)</span>
+                <select class="control" name="default_stage">
+                    <option value="">Otomatis dari kolom Status di file</option>
+                    <option value="daftar_ulang">Mahasiswa Baru (Sudah Daftar Ulang)</option>
+                    <option value="pendaftar">Pendaftar (Proses di PMB UBSI)</option>
+                </select>
+            </label>
+        </div>
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 12px;">
+            <label style="display: block;">
+                <span style="display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 4px;">Sekolah Target (Opsional, untuk PDF/Excel 1 sekolah)</span>
+                <select class="control" name="default_school_id">
+                    <option value="">-- Baca dari kolom Asal Sekolah di file --</option>
+                    <?php foreach ($allCampusSchoolReports as $schOpt): ?>
+                        <option value="<?= (int) $schOpt['id'] ?>">
+                            <?= esc((string) ($schOpt['school_name'] ?? '-')) ?><?= ($schOpt['bjs_status'] ?? '') === 'Aktif' ? ' [BJS Aktif]' : '' ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </label>
+            <label style="display: block;">
+                <span style="display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 4px;">Kampus Default (Opsional)</span>
+                <select class="control" name="campus_id">
+                    <option value="">-- Deteksi otomatis dari kolom Kampus --</option>
+                    <?php foreach ($campuses as $cOpt): ?>
+                        <option value="<?= (int) $cOpt['id'] ?>" <?= ((int) ($selectedOneCampusId ?? 0) === (int) $cOpt['id']) ? 'selected' : '' ?>>
+                            <?= esc((string) ($cOpt['name'] ?? '-')) ?>
+                        </option>
+                    <?php endforeach; ?>
+                </select>
+            </label>
+        </div>
         <label style="display: block; margin-bottom: 12px;">
-            <span style="display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 4px;">Pilih Klaster PMB Target <span style="color: #ef4444;">*</span></span>
-            <select class="control" name="pmb_period" required>
-                <?php foreach ($availablePmbPeriods as $pKey => $pLabel): ?>
-                    <option value="<?= esc($pKey) ?>" <?= ($selectedPmbPeriod === $pKey || ($selectedPmbPeriod === 'all' && $pKey === ($defaultPmbPeriod ?? 'Agustus 2026 - September 2027'))) ? 'selected' : '' ?>>
-                        <?= esc($pLabel) ?>
-                    </option>
-                <?php endforeach; ?>
-            </select>
-        </label>
-        <label style="display: block; margin-bottom: 12px;">
-            <span style="display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 4px;">Pilih File Excel (.xlsx / .csv) <span style="color: #ef4444;">*</span></span>
-            <input class="control" type="file" name="pmb_file" accept=".xlsx,.csv,.xls" required>
+            <span style="display: block; font-size: 0.82rem; font-weight: 600; margin-bottom: 4px;">Pilih File Excel atau PDF (.xlsx, .xls, .csv, .pdf) <span style="color: #ef4444;">*</span></span>
+            <input class="control" type="file" name="pmb_file" accept=".xlsx,.csv,.xls,.pdf" required>
         </label>
         <div style="background: var(--bg-hover, #f8fafc); border: 1px dashed var(--border-color, #cbd5e1); border-radius: 6px; padding: 10px 14px; margin-bottom: 16px;">
-            <div style="font-size: 0.78rem; color: var(--text-muted, #64748b); line-height: 1.45;">
+            <div style="font-size: 0.78rem; color: var(--text-muted, #64748b); line-height: 1.5;">
                 <div style="margin-bottom: 4px;">
-                    💡 <strong>Terintegrasi Kode Kampus &amp; Kode UBSI:</strong> Template baru telah dilengkapi kolom <code>Kode Kampus</code> (misal: <em>D2, A1, E1, K1</em>) &amp; <code>Kode UBSI</code> (<em>01, 02, 04, dst.</em>), serta Sheet 2 berisi referensi 27 kampus resmi UBSI.
+                    💡 <strong>Field yang Didukung:</strong> <code>Nama Mahasiswa</code>, <code>Kontak</code> (HP/Email), <code>Periode</code>, <code>Kampus/Jurusan</code> (atau <code>Kampus</code>, <code>Kode Kampus</code>, <code>Kode UBSI</code>, <code>Program Studi</code>), <code>Tgl.Reg</code>, <code>Status</code>, serta <code>Asal Sekolah</code> / <code>NPSN</code>.
                 </div>
                 <div>
                     Belum punya template Excel?
@@ -1809,46 +1870,142 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
         </div>
     </form>
 </dialog>
+<?php endif; ?>
 
-<!-- ==================== MODAL 3: RINCIAN MAHASISWA BARU PER SEKOLAH ==================== -->
-<dialog id="dialog-school-students" class="panel" style="max-width: 780px; width: 95%; border-radius: 12px; border: 1px solid var(--border-color, #cbd5e1); box-shadow: 0 10px 30px rgba(0,0,0,0.3); padding: 22px;">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding-bottom: 10px; border-bottom: 1px solid var(--border-color, #e2e8f0);">
+<!-- ==================== MODAL 3: RINCIAN PENDAFTAR & MAHASISWA DAFTAR ULANG (BJS AKTIF) ==================== -->
+<dialog id="dialog-school-students" class="panel" style="max-width: 1020px; width: 96%; border-radius: 14px; border: 1px solid var(--border-color, #cbd5e1); box-shadow: 0 18px 40px rgba(15, 23, 42, 0.25); padding: 22px 24px;">
+    <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px; margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color, #e2e8f0);">
         <div>
-            <h3 id="modalStudentSchoolName" style="margin: 0; font-size: 1.1rem; font-weight: 700; color: var(--text-main, #1e293b);">
-                Daftar Mahasiswa Baru
+            <h3 id="modalStudentSchoolName" style="margin: 0; font-size: 1.12rem; font-weight: 800; color: var(--text-main, #0f172a);">
+                Data Pendaftar &amp; Mahasiswa Daftar Ulang
             </h3>
-            <span id="modalStudentPeriodBadge" class="status status-aktif" style="font-size: 0.75rem; margin-top: 4px; display: inline-block;">
-                Klaster PMB
-            </span>
+            <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px;">
+                <span id="modalStudentPeriodBadge" class="status status-aktif" style="font-size: 0.74rem;">Klaster PMB</span>
+                <span id="modalStudentNpsnBadge" class="ocss-chip ocss-chip-mono" style="font-size: 0.74rem;">NPSN: -</span>
+                <span id="modalStudentBjsBadge" class="status status-selesai" style="font-size: 0.74rem;">&#10003; BJS Aktif</span>
+            </div>
         </div>
-        <button type="button" class="ghost-button compact-button" onclick="document.getElementById('dialog-school-students').close()" style="font-size: 1rem; padding: 4px 10px;">✕</button>
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px;">
+            <button type="button" id="btnToggleAddStudent" class="ghost-button compact-button" onclick="toggleStudentAddForm()" style="display: none; font-weight: 700; color: #059669; border-color: #6ee7b7;">
+                + Tambah Data
+            </button>
+            <button type="button" class="primary-button compact-button" onclick="printModalStudents(false)" style="background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; font-weight: 700;">
+                &#128424; Print PDF
+            </button>
+            <button type="button" class="ghost-button compact-button" onclick="printModalStudents(true)" style="font-weight: 700; color: #1d4ed8; border-color: #93c5fd;" title="Cetak gabungan Mahasiswa Daftar Ulang dan Pendaftar">
+                &#128424; PDF Semua
+            </button>
+            <button type="button" class="ghost-button compact-button" onclick="document.getElementById('dialog-school-students').close()" style="font-size: 1rem; padding: 4px 10px;">&#10005;</button>
+        </div>
     </div>
 
-    <div id="modalStudentLoading" style="text-align: center; padding: 24px 0; color: var(--text-muted, #64748b);">
-        Memuat data mahasiswa baru...
+    <!-- Segmented 2-Tab Header matching reference -->
+    <div class="bjs-student-tabs" role="tablist">
+        <button type="button" id="btnTabDaftarUlang" class="bjs-student-tab is-active" onclick="switchStudentModalTab('daftar_ulang')">
+            <span>Mahasiswa Baru (Sudah Daftar Ulang)</span>
+            <span class="bjs-tab-count" id="tabCountDaftarUlang">0</span>
+        </button>
+        <button type="button" id="btnTabPendaftar" class="bjs-student-tab" onclick="switchStudentModalTab('pendaftar')">
+            <span>Pendaftar (Proses di PMB UBSI)</span>
+            <span class="bjs-tab-count" id="tabCountPendaftar">0</span>
+        </button>
     </div>
 
-    <div id="modalStudentContent" style="display: none; max-height: 400px; overflow-y: auto;">
-        <table class="data-table" style="width: 100%; font-size: 0.82rem;">
+    <!-- Collapsible Quick-Add Student Form -->
+    <div id="modalStudentAddBox" style="display: none; margin-bottom: 14px; padding: 14px; border-radius: 10px; background: var(--surface-alt, #f8fafc); border: 1px solid var(--border-color, #cbd5e1);">
+        <form id="modalStudentAddForm" onsubmit="return submitModalStudentAdd(event);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px;">
+                <strong style="font-size: 0.86rem;">Tambah Data Pendaftar / Mahasiswa Daftar Ulang</strong>
+                <button type="button" class="ghost-button compact-button" onclick="toggleStudentAddForm(false)" style="font-size: 0.74rem;">Tutup Form</button>
+            </div>
+            <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px;">
+                <label style="font-size: 0.76rem; font-weight: 600;">
+                    Kategori *
+                    <select name="stage" id="addStudentStage" class="control" required>
+                        <option value="daftar_ulang">Mahasiswa Baru (Sudah Daftar Ulang)</option>
+                        <option value="pendaftar">Pendaftar (Proses di PMB UBSI)</option>
+                    </select>
+                </label>
+                <label style="font-size: 0.76rem; font-weight: 600;">
+                    Nama Mahasiswa *
+                    <input type="text" name="student_name" id="addStudentName" class="control" placeholder="Nama lengkap..." required>
+                </label>
+                <label style="font-size: 0.76rem; font-weight: 600;">
+                    No HP / Kontak
+                    <input type="text" name="student_phone" id="addStudentPhone" class="control" placeholder="08xxxxxxxxxx">
+                </label>
+                <label style="font-size: 0.76rem; font-weight: 600;">
+                    Email (Opsional)
+                    <input type="email" name="student_email" id="addStudentEmail" class="control" placeholder="email@domain.com">
+                </label>
+                <label style="font-size: 0.76rem; font-weight: 600;">
+                    No Pendaftaran
+                    <input type="text" name="registration_no" id="addStudentRegNo" class="control" placeholder="PMB-2026-xxx">
+                </label>
+                <label style="font-size: 0.76rem; font-weight: 600;">
+                    Kampus Tujuan
+                    <select name="campus_id" id="addStudentCampusId" class="control"></select>
+                </label>
+                <label style="font-size: 0.76rem; font-weight: 600;">
+                    Jurusan / Program Studi
+                    <input type="text" name="study_program" id="addStudentProdi" class="control" placeholder="Misal: Sistem Informasi (S1)">
+                </label>
+                <label style="font-size: 0.76rem; font-weight: 600;">
+                    Tgl.Reg
+                    <input type="date" name="registered_at" id="addStudentRegDate" class="control" value="<?= esc(date('Y-m-d')) ?>">
+                </label>
+            </div>
+            <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px;">
+                <button type="submit" id="btnSubmitAddStudent" class="primary-button compact-button" style="background: #16a34a; border-color: #16a34a; color: #fff; font-weight: 700;">
+                    &#10003; Simpan Data
+                </button>
+            </div>
+        </form>
+    </div>
+
+    <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px;">
+        <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 1;">
+            <input type="search" id="modalStudentSearch" class="control" placeholder="Cari nama, kontak, jurusan, no reg..." oninput="renderStudentModalRows()" style="max-width: 240px; font-size: 0.82rem; padding: 6px 10px;">
+            <select id="modalFilterCampus" class="control" onchange="onModalCampusFilterChange()" style="max-width: 220px; font-size: 0.8rem; padding: 6px 8px;" title="Filter sesuai Kampus tujuan">
+                <option value="">Semua Kampus</option>
+            </select>
+            <select id="modalFilterJurusan" class="control" onchange="onModalJurusanFilterChange()" style="max-width: 220px; font-size: 0.8rem; padding: 6px 8px;" title="Filter sesuai Jurusan / Program Studi">
+                <option value="">Semua Jurusan / Prodi</option>
+            </select>
+        </div>
+        <span id="modalStudentTotal" style="font-size: 0.8rem; font-weight: 700; color: var(--text-muted, #64748b);">0 Data</span>
+    </div>
+
+    <div id="modalKampusJurusanSummary" style="display: none; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px;"></div>
+
+    <div id="modalStudentLoading" style="text-align: center; padding: 26px 0; color: var(--text-muted, #64748b);">
+        Memuat data pendaftar &amp; mahasiswa daftar ulang...
+    </div>
+
+    <div id="modalStudentContent" style="display: none; max-height: 410px; overflow: auto; border: 1px solid var(--border-color, #e2e8f0); border-radius: 10px;">
+        <table class="data-table bjs-student-table" style="width: 100%; font-size: 0.82rem; margin: 0;">
             <thead>
                 <tr>
-                    <th style="width: 40px;">No</th>
+                    <th style="width: 42px;">No</th>
                     <th>Nama Mahasiswa</th>
-                    <th>No Pendaftaran</th>
-                    <th>Kampus / Kode</th>
-                    <th>Program Studi</th>
-                    <th>No HP / WA</th>
+                    <th>Kontak</th>
+                    <th>Periode</th>
+                    <th>Kampus/Jurusan</th>
+                    <th>Tgl.Reg</th>
                     <th>Status</th>
+                    <th id="modalStudentActionTh" style="width: 120px; display: none;">Aksi</th>
                 </tr>
             </thead>
-            <tbody id="modalStudentTableBody">
-            </tbody>
+            <tbody id="modalStudentTableBody"></tbody>
         </table>
     </div>
 
-    <div style="margin-top: 16px; padding-top: 10px; border-top: 1px solid var(--border-color, #e2e8f0); display: flex; justify-content: space-between; align-items: center;">
-        <span id="modalStudentTotal" style="font-size: 0.82rem; font-weight: 600; color: var(--text-muted, #64748b);">Total: 0 Mahasiswa</span>
-        <button type="button" class="ghost-button" onclick="document.getElementById('dialog-school-students').close()">Tutup</button>
+    <div style="margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border-color, #e2e8f0); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;">
+        <span id="modalStudentFooterNote" style="font-size: 0.78rem; color: var(--text-muted, #64748b);">Klik angka pada kolom Pendaftar / Mahasiswa Daftar Ulang atau tombol Print PDF untuk mengunduh PDF.</span>
+        <div style="display: flex; gap: 8px;">
+            <button type="button" class="ghost-button compact-button" onclick="printModalStudents(false)" style="color: #1d4ed8; border-color: #93c5fd; font-weight: 700;">&#128424; Print PDF</button>
+            <button type="button" class="ghost-button" onclick="document.getElementById('dialog-school-students').close()">Tutup</button>
+        </div>
     </div>
 </dialog>
 
@@ -2472,57 +2629,399 @@ document.addEventListener('click', function(e) {
 </script>
 
 <script>
-function showSchoolStudents(schoolId, schoolName) {
+const BJS_CSRF_TOKEN_NAME = <?= json_encode(csrf_token()) ?>;
+const bjsCsrfHash = <?= json_encode(csrf_hash()) ?>;
+
+let studentModalState = {
+    schoolId: 0,
+    schoolName: '',
+    activeTab: 'daftar_ulang',
+    printUrl: '',
+    canManage: false,
+    campusLocked: false,
+    campusIdFilter: 0,
+    jurusanFilter: '',
+    pendaftar: [],
+    daftar_ulang: [],
+    campuses: [],
+    availableCampuses: [],
+    availableJurusans: [],
+    kampusJurusanSummary: [],
+};
+
+function syncRowStudentCounts(schoolId, counts) {
+    if (!counts) return;
+    const pendEl = document.querySelector(`[data-school-pendaftar-count="${schoolId}"]`);
+    const duEl = document.querySelector(`[data-school-du-count="${schoolId}"]`);
+    if (pendEl && typeof counts.pendaftar !== 'undefined') {
+        const val = Number(counts.pendaftar || 0);
+        pendEl.textContent = String(val);
+        pendEl.classList.toggle('has-value', val > 0);
+    }
+    if (duEl && typeof counts.daftar_ulang !== 'undefined') {
+        const val = Number(counts.daftar_ulang || 0);
+        duEl.textContent = String(val);
+        duEl.classList.toggle('has-value', val > 0);
+    }
+}
+
+function showSchoolStudents(schoolId, schoolName, initialTab = 'daftar_ulang', campusId = null, keepJurusan = false) {
     const dialog = document.getElementById('dialog-school-students');
     const loading = document.getElementById('modalStudentLoading');
     const content = document.getElementById('modalStudentContent');
     const tableBody = document.getElementById('modalStudentTableBody');
     const nameEl = document.getElementById('modalStudentSchoolName');
     const periodEl = document.getElementById('modalStudentPeriodBadge');
-    const totalEl = document.getElementById('modalStudentTotal');
+    const npsnEl = document.getElementById('modalStudentNpsnBadge');
+    const searchEl = document.getElementById('modalStudentSearch');
+    const addBox = document.getElementById('modalStudentAddBox');
+    const summaryWrap = document.getElementById('modalKampusJurusanSummary');
 
-    nameEl.textContent = 'Daftar Mahasiswa Baru — ' + schoolName;
-    loading.style.display = 'block';
-    loading.textContent = 'Memuat data mahasiswa baru...';
-    content.style.display = 'none';
-    tableBody.innerHTML = '';
-    dialog.showModal();
+    studentModalState.schoolId = Number(schoolId);
+    studentModalState.schoolName = schoolName || '';
+    studentModalState.activeTab = (initialTab === 'pendaftar') ? 'pendaftar' : 'daftar_ulang';
+    if (campusId !== null) {
+        studentModalState.campusIdFilter = Number(campusId || 0);
+    }
+    if (!keepJurusan) {
+        studentModalState.jurusanFilter = '';
+    }
 
-    fetch('<?= site_url('one-campus/schools/') ?>' + schoolId + '/students')
+    if (nameEl) nameEl.textContent = schoolName || 'Data Pendaftar & Mahasiswa Daftar Ulang';
+    if (searchEl && !keepJurusan) searchEl.value = '';
+    if (addBox) addBox.style.display = 'none';
+    if (summaryWrap) summaryWrap.style.display = 'none';
+    if (loading) {
+        loading.style.display = 'block';
+        loading.textContent = 'Memuat data pendaftar & mahasiswa daftar ulang...';
+    }
+    if (content) content.style.display = 'none';
+    if (tableBody) tableBody.innerHTML = '';
+
+    updateStudentModalTabButtons();
+    if (!dialog.open) dialog.showModal();
+
+    const params = new URLSearchParams();
+    if (studentModalState.campusIdFilter > 0) {
+        params.set('campus_id', String(studentModalState.campusIdFilter));
+    }
+    const qs = params.toString() ? ('?' + params.toString()) : '';
+
+    fetch('<?= site_url('one-campus/schools/') ?>' + schoolId + '/students' + qs)
         .then(res => res.json())
         .then(data => {
-            loading.style.display = 'none';
-            content.style.display = 'block';
-            if (data.status === 'success' && data.students && data.students.length > 0) {
-                periodEl.textContent = data.school.pmb_period || 'Periode PMB';
-                totalEl.textContent = 'Total: ' + data.students.length + ' Mahasiswa Baru Terdaftar';
-                let html = '';
-                data.students.forEach((s, idx) => {
-                    const cCode = s.campus_kode_kampus || s.campus_code || '';
-                    const ubsiCode = s.campus_kode_ubsi || s.kode_ubsi || '';
-                    const campusBadge = cCode ? `<span class="status status-aktif" style="font-size: 0.7rem; padding: 1px 6px; margin-right: 4px; font-weight: 700;">${cCode}</span>` : '';
-                    const ubsiBadge = ubsiCode ? `<span style="font-size: 0.7rem; color: var(--text-muted, #64748b); margin-left: 3px;">(${ubsiCode})</span>` : '';
-                    const campusLabel = s.campus_name ? `${campusBadge}${s.campus_name}${ubsiBadge}` : '-';
+            if (loading) loading.style.display = 'none';
+            if (content) content.style.display = 'block';
 
-                    html += `<tr>
-                        <td>${idx + 1}</td>
-                        <td><strong>${s.student_name || '-'}</strong></td>
-                        <td><code>${s.registration_no || '-'}</code></td>
-                        <td>${campusLabel}</td>
-                        <td>${s.study_program || '-'}</td>
-                        <td>${s.student_phone || '-'}</td>
-                        <td><span class="status status-aktif" style="font-size: 0.74rem;">${s.status || 'Mahasiswa Baru'}</span></td>
-                    </tr>`;
-                });
-                tableBody.innerHTML = html;
-            } else {
-                tableBody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 18px;">Belum ada rincian data mahasiswa baru terdaftar untuk sekolah ini. Gunakan fitur "Upload Data PMB (Excel)" untuk mengisi.</td></tr>';
-                totalEl.textContent = 'Total: 0 Mahasiswa';
+            if (data.status !== 'success') {
+                if (tableBody) tableBody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:18px; color:#dc2626;">${escapeHtml(data.message || 'Gagal memuat data.')}</td></tr>`;
+                return;
             }
+
+            studentModalState.pendaftar = Array.isArray(data.pendaftar) ? data.pendaftar : [];
+            studentModalState.daftar_ulang = Array.isArray(data.daftar_ulang) ? data.daftar_ulang : [];
+            studentModalState.printUrl = data.school?.print_url || ('<?= site_url('one-campus/schools/') ?>' + schoolId + '/students/print');
+            studentModalState.canManage = Boolean(data.can_manage);
+            studentModalState.campusLocked = Boolean(data.campus_locked);
+            studentModalState.campusIdFilter = Number(data.active_campus_id || 0);
+            studentModalState.campuses = Array.isArray(data.campuses) ? data.campuses : [];
+            studentModalState.availableCampuses = Array.isArray(data.available_campuses) ? data.available_campuses : [];
+            studentModalState.availableJurusans = Array.isArray(data.available_jurusans) ? data.available_jurusans : [];
+            studentModalState.kampusJurusanSummary = Array.isArray(data.kampus_jurusan_summary) ? data.kampus_jurusan_summary : [];
+
+            if (periodEl) periodEl.textContent = data.school?.pmb_period || 'Periode PMB';
+            if (npsnEl) npsnEl.textContent = 'NPSN: ' + (data.school?.npsn || '-');
+
+            const addBtn = document.getElementById('btnToggleAddStudent');
+            const actionTh = document.getElementById('modalStudentActionTh');
+            if (addBtn) addBtn.style.display = studentModalState.canManage ? 'inline-flex' : 'none';
+            if (actionTh) actionTh.style.display = studentModalState.canManage ? '' : 'none';
+
+            // Populate modal Kampus & Jurusan filter dropdowns
+            const filterCampusSel = document.getElementById('modalFilterCampus');
+            if (filterCampusSel) {
+                const campusSource = studentModalState.availableCampuses.length > 0
+                    ? studentModalState.availableCampuses
+                    : studentModalState.campuses;
+                const opts = (studentModalState.campusLocked ? '' : '<option value="">Semua Kampus</option>') +
+                    campusSource.map(c => `<option value="${Number(c.id)}" ${Number(c.id) === studentModalState.campusIdFilter ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
+                filterCampusSel.innerHTML = opts;
+                filterCampusSel.disabled = studentModalState.campusLocked;
+            }
+
+            const filterJurusanSel = document.getElementById('modalFilterJurusan');
+            if (filterJurusanSel) {
+                filterJurusanSel.innerHTML = '<option value="">Semua Jurusan / Prodi</option>' +
+                    studentModalState.availableJurusans.map(j => `<option value="${escapeHtml(j)}" ${j.toLowerCase() === studentModalState.jurusanFilter.toLowerCase() ? 'selected' : ''}>${escapeHtml(j)}</option>`).join('');
+            }
+
+            const campusSel = document.getElementById('addStudentCampusId');
+            if (campusSel) {
+                const defaultCid = Number(data.active_campus_id || data.school?.campus_id || 0);
+                campusSel.innerHTML = '<option value="">-- Ikuti Kampus Sekolah --</option>' +
+                    studentModalState.campuses.map(c => `<option value="${Number(c.id)}" ${Number(c.id) === defaultCid ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
+            }
+
+            renderKampusJurusanSummaryChips();
+            updateFilteredStudentCounts();
+            updateStudentModalTabButtons();
+            renderStudentModalRows();
         })
         .catch(err => {
-            loading.textContent = 'Gagal memuat data: ' + err;
+            if (loading) {
+                loading.style.display = 'block';
+                loading.textContent = 'Gagal memuat data: ' + err;
+            }
         });
+}
+
+function renderKampusJurusanSummaryChips() {
+    const wrap = document.getElementById('modalKampusJurusanSummary');
+    if (!wrap) return;
+    const list = studentModalState.kampusJurusanSummary || [];
+    if (list.length === 0) {
+        wrap.style.display = 'none';
+        wrap.innerHTML = '';
+        return;
+    }
+
+    wrap.style.display = 'flex';
+    const activeJur = studentModalState.jurusanFilter.toLowerCase();
+    const allChip = `<button type="button" class="bjs-kj-chip ${activeJur === '' ? 'is-active' : ''}" onclick="selectSummaryJurusan('')">Semua Jurusan</button>`;
+    const chips = list.map(g => {
+        const jur = g.study_program || '-';
+        const isActive = activeJur !== '' && jur.toLowerCase() === activeJur;
+        const label = `${g.campus_name || '-'} / ${jur} (${g.daftar_ulang || 0} DU · ${g.pendaftar || 0} Pend)`;
+        return `<button type="button" class="bjs-kj-chip ${isActive ? 'is-active' : ''}" onclick="selectSummaryJurusan('${escapeHtml(jur === '-' ? '' : jur)}')">${escapeHtml(label)}</button>`;
+    }).join('');
+    wrap.innerHTML = `<span style="font-size: 0.74rem; font-weight: 700; color: var(--text-muted, #64748b);">Kampus/Jurusan:</span>` + allChip + chips;
+}
+
+function selectSummaryJurusan(jurusan) {
+    studentModalState.jurusanFilter = jurusan || '';
+    const sel = document.getElementById('modalFilterJurusan');
+    if (sel) sel.value = studentModalState.jurusanFilter;
+    renderKampusJurusanSummaryChips();
+    updateFilteredStudentCounts();
+    renderStudentModalRows();
+}
+
+function onModalCampusFilterChange() {
+    if (studentModalState.campusLocked) return;
+    const cid = Number(document.getElementById('modalFilterCampus')?.value || 0);
+    studentModalState.jurusanFilter = '';
+    showSchoolStudents(studentModalState.schoolId, studentModalState.schoolName, studentModalState.activeTab, cid, false);
+}
+
+function onModalJurusanFilterChange() {
+    studentModalState.jurusanFilter = String(document.getElementById('modalFilterJurusan')?.value || '');
+    renderKampusJurusanSummaryChips();
+    updateFilteredStudentCounts();
+    renderStudentModalRows();
+}
+
+function getJurusanFilteredLists() {
+    const jf = studentModalState.jurusanFilter.trim().toLowerCase();
+    const matchJur = (s) => jf === '' || String(s.study_program || '').trim().toLowerCase() === jf;
+    return {
+        daftarUlang: studentModalState.daftar_ulang.filter(matchJur),
+        pendaftar: studentModalState.pendaftar.filter(matchJur),
+    };
+}
+
+function updateFilteredStudentCounts() {
+    const lists = getJurusanFilteredLists();
+    const tabDuEl = document.getElementById('tabCountDaftarUlang');
+    const tabPendEl = document.getElementById('tabCountPendaftar');
+    if (tabDuEl) tabDuEl.textContent = String(lists.daftarUlang.length);
+    if (tabPendEl) tabPendEl.textContent = String(lists.pendaftar.length);
+}
+
+function updateStudentModalTabButtons() {
+    const duBtn = document.getElementById('btnTabDaftarUlang');
+    const pendBtn = document.getElementById('btnTabPendaftar');
+    if (duBtn) duBtn.classList.toggle('is-active', studentModalState.activeTab === 'daftar_ulang');
+    if (pendBtn) pendBtn.classList.toggle('is-active', studentModalState.activeTab === 'pendaftar');
+    const stageSelect = document.getElementById('addStudentStage');
+    if (stageSelect) stageSelect.value = studentModalState.activeTab;
+}
+
+function switchStudentModalTab(tab) {
+    studentModalState.activeTab = (tab === 'pendaftar') ? 'pendaftar' : 'daftar_ulang';
+    updateStudentModalTabButtons();
+    renderStudentModalRows();
+}
+
+function renderStudentModalRows() {
+    const tableBody = document.getElementById('modalStudentTableBody');
+    const totalEl = document.getElementById('modalStudentTotal');
+    const query = String(document.getElementById('modalStudentSearch')?.value || '').trim().toLowerCase();
+    if (!tableBody) return;
+
+    const lists = getJurusanFilteredLists();
+    const isPendaftar = studentModalState.activeTab === 'pendaftar';
+    const rawList = isPendaftar ? lists.pendaftar : lists.daftarUlang;
+    const rows = query === ''
+        ? rawList
+        : rawList.filter(s => {
+            const hay = [s.student_name, s.kontak, s.registration_no, s.pmb_period, s.campus_name, s.study_program, s.tgl_reg, s.status].join(' ').toLowerCase();
+            return hay.includes(query);
+        });
+
+    const catLabel = isPendaftar ? 'Pendaftar (Proses PMB)' : 'Mahasiswa Baru (Daftar Ulang)';
+    if (totalEl) totalEl.textContent = `${rows.length} dari ${rawList.length} ${catLabel}`;
+
+    const colSpan = studentModalState.canManage ? 8 : 7;
+    if (rows.length === 0) {
+        tableBody.innerHTML = `<tr><td colspan="${colSpan}" style="text-align: center; color: var(--text-muted, #64748b); padding: 24px;">Belum ada data ${escapeHtml(catLabel.toLowerCase())} untuk sekolah ini.</td></tr>`;
+        return;
+    }
+
+    tableBody.innerHTML = rows.map((s, idx) => {
+        const campusParts = [];
+        if (s.campus_name && s.campus_name !== '-') campusParts.push(s.campus_name);
+        if (s.study_program && s.study_program !== '-') campusParts.push(s.study_program);
+        const kampusJurusan = campusParts.length > 0 ? campusParts.join(' / ') : '-';
+        const regNoHtml = s.registration_no && s.registration_no !== '-'
+            ? `<div style="font-size: 0.72rem; color: var(--text-muted, #64748b);"><code>${escapeHtml(s.registration_no)}</code></div>`
+            : '';
+        const statusClass = isPendaftar ? 'status-disetujui' : 'status-selesai';
+        const nextStage = isPendaftar ? 'daftar_ulang' : 'pendaftar';
+        const toggleLabel = isPendaftar ? '-> Daftar Ulang' : '-> Pendaftar';
+
+        const actionCell = studentModalState.canManage
+            ? `<td style="white-space: nowrap;">
+                    <div style="display: inline-flex; gap: 4px;">
+                        <button type="button" class="ghost-button compact-button" onclick="toggleStudentStageAjax(${Number(s.id)}, '${nextStage}')" style="font-size: 0.7rem; padding: 2px 7px; color: #0284c7; border-color: #7dd3fc;" title="Ubah status kategori">${toggleLabel}</button>
+                        <button type="button" class="ghost-button compact-button" onclick="deleteStudentAjax(${Number(s.id)}, '${escapeHtml(s.student_name)}')" style="font-size: 0.7rem; padding: 2px 7px; color: #dc2626; border-color: #fca5a5;" title="Hapus data">&#10005;</button>
+                    </div>
+               </td>`
+            : '';
+
+        return `<tr>
+            <td>${idx + 1}</td>
+            <td><strong>${escapeHtml(s.student_name || '-')}</strong>${regNoHtml}</td>
+            <td>${escapeHtml(s.kontak || '-')}</td>
+            <td>${escapeHtml(s.pmb_period || '-')}</td>
+            <td>${escapeHtml(kampusJurusan)}</td>
+            <td style="white-space: nowrap;">${escapeHtml(s.tgl_reg || '-')}</td>
+            <td><span class="status ${statusClass}" style="font-size: 0.73rem;">${escapeHtml(s.status || '-')}</span></td>
+            ${actionCell}
+        </tr>`;
+    }).join('');
+}
+
+function toggleStudentAddForm(forceShow) {
+    const box = document.getElementById('modalStudentAddBox');
+    if (!box) return;
+    const show = typeof forceShow === 'boolean' ? forceShow : (box.style.display === 'none');
+    box.style.display = show ? 'block' : 'none';
+    if (show) {
+        const stageSelect = document.getElementById('addStudentStage');
+        if (stageSelect) stageSelect.value = studentModalState.activeTab;
+        document.getElementById('addStudentName')?.focus();
+    }
+}
+
+function submitModalStudentAdd(e) {
+    e.preventDefault();
+    const form = e.target;
+    const btn = document.getElementById('btnSubmitAddStudent');
+    const fd = new FormData(form);
+    fd.append(BJS_CSRF_TOKEN_NAME, bjsCsrfHash);
+
+    if (btn) btn.disabled = true;
+    fetch('<?= site_url('one-campus/schools/') ?>' + studentModalState.schoolId + '/students', {
+        method: 'POST',
+        headers: {
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRF-TOKEN': bjsCsrfHash,
+        },
+        body: fd,
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (btn) btn.disabled = false;
+        if (data.status !== 'success') {
+            alert(data.message || 'Gagal menyimpan data mahasiswa.');
+            return;
+        }
+        const chosenStage = fd.get('stage') === 'pendaftar' ? 'pendaftar' : 'daftar_ulang';
+        form.reset();
+        const regDate = document.getElementById('addStudentRegDate');
+        if (regDate) regDate.value = new Date().toISOString().slice(0, 10);
+        showSchoolStudents(studentModalState.schoolId, studentModalState.schoolName, chosenStage);
+    })
+    .catch(err => {
+        if (btn) btn.disabled = false;
+        alert('Gagal menyimpan data: ' + err);
+    });
+    return false;
+}
+
+function toggleStudentStageAjax(studentId, nextStage) {
+    const fd = new FormData();
+    fd.append('stage', nextStage);
+    fd.append(BJS_CSRF_TOKEN_NAME, bjsCsrfHash);
+
+    fetch('<?= site_url('one-campus/students/') ?>' + studentId + '/status', {
+        method: 'POST',
+        headers: {
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRF-TOKEN': bjsCsrfHash,
+        },
+        body: fd,
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.status !== 'success') {
+            alert(data.message || 'Gagal memperbarui status.');
+            return;
+        }
+        showSchoolStudents(studentModalState.schoolId, studentModalState.schoolName, studentModalState.activeTab);
+    })
+    .catch(err => alert('Gagal memperbarui status: ' + err));
+}
+
+function deleteStudentAjax(studentId, studentName) {
+    if (!confirm('Hapus data "' + (studentName || 'mahasiswa ini') + '"?')) return;
+    const fd = new FormData();
+    fd.append(BJS_CSRF_TOKEN_NAME, bjsCsrfHash);
+
+    fetch('<?= site_url('one-campus/students/') ?>' + studentId + '/delete', {
+        method: 'POST',
+        headers: {
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+            'X-CSRF-TOKEN': bjsCsrfHash,
+        },
+        body: fd,
+    })
+    .then(res => res.json())
+    .then(data => {
+        if (data.status !== 'success') {
+            alert(data.message || 'Gagal menghapus data.');
+            return;
+        }
+        showSchoolStudents(studentModalState.schoolId, studentModalState.schoolName, studentModalState.activeTab);
+    })
+    .catch(err => alert('Gagal menghapus data: ' + err));
+}
+
+function printModalStudents(includeAllTabs) {
+    const base = studentModalState.printUrl || ('<?= site_url('one-campus/schools/') ?>' + studentModalState.schoolId + '/students/print');
+    const params = new URLSearchParams();
+    params.set('tab', includeAllTabs ? 'all' : studentModalState.activeTab);
+    if (studentModalState.campusIdFilter > 0) {
+        params.set('campus_id', String(studentModalState.campusIdFilter));
+    }
+    if (studentModalState.jurusanFilter) {
+        params.set('jurusan', studentModalState.jurusanFilter);
+    }
+    params.set('autoprint', '1');
+    window.open(base + '?' + params.toString(), '_blank', 'noopener');
 }
 
 function escapeHtml(str) {
@@ -3750,5 +4249,145 @@ html.dark .school-dropdown-item strong {
 }
 html.dark .school-dropdown-item:hover {
     background: #334155 !important;
+}
+.ocss-stat-count-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 38px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    font-size: 0.85rem;
+    font-weight: 800;
+    cursor: pointer;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #334155;
+    transition: transform 0.12s ease, background 0.15s ease, border-color 0.15s ease;
+    font-variant-numeric: tabular-nums;
+}
+.ocss-stat-count-btn:hover {
+    transform: translateY(-1px);
+    border-color: #0284c7;
+    background: #eff6ff;
+    color: #1d4ed8;
+}
+.ocss-stat-count-btn.is-pendaftar.has-value {
+    background: #e0f2fe;
+    border-color: #38bdf8;
+    color: #0369a1;
+}
+.ocss-stat-count-btn.is-du.has-value {
+    background: #dcfce7;
+    border-color: #4ade80;
+    color: #15803d;
+}
+html.dark .ocss-stat-count-btn {
+    background: #1e293b;
+    border-color: #475569;
+    color: #e2e8f0;
+}
+html.dark .ocss-stat-count-btn.is-pendaftar.has-value {
+    background: rgba(2, 132, 199, 0.25);
+    border-color: #38bdf8;
+    color: #7dd3fc;
+}
+html.dark .ocss-stat-count-btn.is-du.has-value {
+    background: rgba(22, 163, 74, 0.25);
+    border-color: #4ade80;
+    color: #86efac;
+}
+.bjs-student-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+.bjs-student-tab {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 10px 16px;
+    border-radius: 8px;
+    border: 1px solid var(--border-color, #cbd5e1);
+    background: var(--surface, #ffffff);
+    color: var(--text-main, #0f172a);
+    font-size: 0.88rem;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+.bjs-student-tab:hover {
+    border-color: #22c55e;
+}
+.bjs-student-tab.is-active {
+    background: #22c55e;
+    border-color: #16a34a;
+    color: #ffffff;
+    box-shadow: 0 4px 12px rgba(34, 197, 94, 0.25);
+}
+.bjs-tab-count {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 999px;
+    font-size: 0.76rem;
+    font-weight: 800;
+    background: rgba(15, 23, 42, 0.08);
+    color: inherit;
+}
+.bjs-student-tab.is-active .bjs-tab-count {
+    background: rgba(255, 255, 255, 0.24);
+    color: #ffffff;
+}
+.bjs-student-table th {
+    background: #f1f5f9;
+    color: #334155;
+    font-weight: 700;
+    position: sticky;
+    top: 0;
+    z-index: 2;
+}
+html.dark .bjs-student-table th {
+    background: #1e293b;
+    color: #e2e8f0;
+}
+@media (max-width: 640px) {
+    .bjs-student-tabs {
+        grid-template-columns: 1fr;
+    }
+}
+.bjs-kj-chip {
+    background: #f8fafc;
+    color: #334155;
+    border: 1px solid #cbd5e1;
+    border-radius: 999px;
+    padding: 3px 10px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    cursor: pointer;
+}
+.bjs-kj-chip:hover {
+    border-color: #0284c7;
+    color: #0369a1;
+}
+.bjs-kj-chip.is-active {
+    background: #0284c7;
+    border-color: #0284c7;
+    color: #ffffff;
+}
+html.dark .bjs-kj-chip {
+    background: #1e293b;
+    border-color: #475569;
+    color: #e2e8f0;
+}
+html.dark .bjs-kj-chip.is-active {
+    background: #0284c7;
+    border-color: #38bdf8;
+    color: #ffffff;
 }
 </style>

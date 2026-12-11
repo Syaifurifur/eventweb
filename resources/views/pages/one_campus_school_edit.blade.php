@@ -381,9 +381,11 @@ $iconBg = $isBjsActive ? '#10b981' : ($isBjsRevision ? '#dc2626' : ($isBjsRevise
                     </span>
                 </div>
             </div>
-            <a href="<?= site_url('one-campus/pmb-template') ?>" class="ghost-button compact-button" style="font-size: 0.76rem; color: #0284c7; border-color: #7dd3fc; display: inline-flex; align-items: center; gap: 4px;">
-                <span>&#128229;</span> Unduh Format Excel PMB
-            </a>
+            <?php if (! empty($canUploadPmbData)): ?>
+                <a href="<?= site_url('one-campus/pmb-template') ?>" class="ghost-button compact-button" style="font-size: 0.76rem; color: #0284c7; border-color: #7dd3fc; display: inline-flex; align-items: center; gap: 4px;">
+                    <span>&#128229;</span> Unduh Format Excel PMB
+                </a>
+            <?php endif; ?>
         </div>
 
         <div class="table-wrap" style="max-height: 350px; overflow-y: auto;">
@@ -398,7 +400,9 @@ $iconBg = $isBjsActive ? '#10b981' : ($isBjsRevision ? '#dc2626' : ($isBjsRevise
                         <th>No HP / WA</th>
                         <th>Status</th>
                         <th>Tanggal Input</th>
-                        <th style="width: 60px;">Aksi</th>
+                        <?php if (! empty($canUploadPmbData)): ?>
+                            <th style="width: 60px;">Aksi</th>
+                        <?php endif; ?>
                     </tr>
                 </thead>
                 <tbody>
@@ -425,18 +429,20 @@ $iconBg = $isBjsActive ? '#10b981' : ($isBjsRevision ? '#dc2626' : ($isBjsRevise
                                 <td><?= esc($student['student_phone'] ?: '-') ?></td>
                                 <td><span class="status status-aktif" style="font-size: 0.74rem;"><?= esc($student['status'] ?: 'Mahasiswa Baru') ?></span></td>
                                 <td style="font-size: 0.76rem; color: var(--text-muted, #64748b);"><?= esc(substr((string) ($student['created_at'] ?? '-'), 0, 16)) ?></td>
-                                <td>
-                                    <form action="<?= site_url('one-campus/students/' . $student['id'] . '/delete') ?>" method="post" onsubmit="return confirm('Hapus data mahasiswa <?= esc($student['student_name'], 'attr') ?>?');" style="display: inline;">
-                                        <?= csrf_field() ?>
-                                        <button type="submit" class="ghost-button compact-button" style="color: #ef4444; border-color: #fca5a5; padding: 2px 6px; font-size: 0.74rem;" title="Hapus Mahasiswa">&#10005;</button>
-                                    </form>
-                                </td>
+                                <?php if (! empty($canUploadPmbData)): ?>
+                                    <td>
+                                        <form action="<?= site_url('one-campus/students/' . $student['id'] . '/delete') ?>" method="post" onsubmit="return confirm('Hapus data mahasiswa <?= esc($student['student_name'], 'attr') ?>?');" style="display: inline;">
+                                            <?= csrf_field() ?>
+                                            <button type="submit" class="ghost-button compact-button" style="color: #ef4444; border-color: #fca5a5; padding: 2px 6px; font-size: 0.74rem;" title="Hapus Mahasiswa">&#10005;</button>
+                                        </form>
+                                    </td>
+                                <?php endif; ?>
                             </tr>
                         <?php endforeach; ?>
                     <?php else: ?>
                         <tr>
-                            <td colspan="9" style="text-align: center; color: var(--text-muted, #64748b); padding: 18px;">
-                                Belum ada rincian data mahasiswa baru untuk sekolah ini. Anda dapat mengunggah file Excel PMB di menu One Campus Sixty School.
+                            <td colspan="<?= ! empty($canUploadPmbData) ? '9' : '8' ?>" style="text-align: center; color: var(--text-muted, #64748b); padding: 18px;">
+                                Belum ada rincian data mahasiswa baru untuk sekolah ini.
                             </td>
                         </tr>
                     <?php endif; ?>

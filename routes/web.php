@@ -196,6 +196,9 @@ Route::middleware('legacy.auth')->group(function (): void {
     Route::get('one-campus/pmb-template', [EventSuite::class, 'downloadOneCampusPmbTemplate'])->middleware('access:one-campus');
     Route::post('one-campus/upload-pmb', [EventSuite::class, 'uploadOneCampusPmbExcel'])->middleware('access:one-campus');
     Route::get('one-campus/schools/{id}/students', [EventSuite::class, 'oneCampusSchoolStudents'])->middleware('access:one-campus')->whereNumber('id');
+    Route::get('one-campus/schools/{id}/students/print', [EventSuite::class, 'printOneCampusSchoolStudents'])->middleware('access:one-campus')->whereNumber('id');
+    Route::post('one-campus/schools/{id}/students', [EventSuite::class, 'storeOneCampusSchoolStudent'])->middleware('access:one-campus')->whereNumber('id');
+    Route::post('one-campus/students/{id}/status', [EventSuite::class, 'updateOneCampusStudentStatus'])->middleware('access:one-campus')->whereNumber('id');
     Route::post('one-campus/students/{id}/delete', [EventSuite::class, 'deleteOneCampusStudent'])->middleware('access:one-campus')->whereNumber('id');
     Route::post('one-campus/banners', [EventSuite::class, 'storeOneCampusBanner'])->middleware('access:one-campus');
     Route::post('one-campus/banners/{id}/update', [EventSuite::class, 'updateOneCampusBanner'])->middleware('access:one-campus')->whereNumber('id');
