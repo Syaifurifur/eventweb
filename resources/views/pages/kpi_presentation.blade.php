@@ -816,7 +816,7 @@ const kpiEditorialChartPlugin = {
         // 2. Integer data labels directly above each bar (including 0)
         if (cfg.showBarLabels !== false) {
             ctx.save();
-            ctx.font = '700 9.5px "JetBrains Mono", monospace';
+            ctx.font = '700 ' + (cfg.barLabelFontSize || 9.5) + 'px "JetBrains Mono", monospace';
             ctx.textAlign = 'center';
             ctx.textBaseline = 'bottom';
 
@@ -1799,6 +1799,66 @@ function renderKpiInsightAndTable(key) {
     `;
 }
 
+function computeAdaptiveBarLayout(campusCount, seriesCount, containerW) {
+    const n = Math.max(1, Number(campusCount || 1));
+    const s = Math.max(1, Number(seriesCount || 1));
+    const safeContainerW = Math.max(420, Number(containerW || 920));
+
+    const perCampusMinPx = Math.max(66, (s * 22) + 34);
+    const desiredW = Math.max(safeContainerW, n * perCampusMinPx);
+    const slotW = Math.max(40, (desiredW - 64) / n);
+
+    let barCap = 24;
+    let ratioCap = 0.78;
+    if (n <= 2) {
+        barCap = 62;
+        ratioCap = 0.40;
+    } else if (n <= 5) {
+        barCap = 52;
+        ratioCap = 0.58;
+    } else if (n <= 8) {
+        barCap = 42;
+        ratioCap = 0.68;
+    } else if (n <= 12) {
+        barCap = 34;
+        ratioCap = 0.74;
+    }
+
+    const barW = Math.max(12, Math.min(barCap, Math.floor((slotW * ratioCap) / s)));
+    const barGapPx = n <= 5 ? 6 : (n <= 10 ? 5 : 3);
+    const clusterPx = Math.min(slotW * 0.84, (s * barW) + (Math.max(0, s - 1) * barGapPx));
+    const categoryPercentage = Math.max(0.20, Math.min(0.86, clusterPx / Math.max(1, slotW)));
+    const barPercentage = s === 1 ? 0.85 : Math.max(0.74, Math.min(0.92, (s * barW) / Math.max(1, clusterPx)));
+
+    let xMaxRot = 38;
+    let xMinRot = 28;
+    let xFontSize = 10;
+    if (slotW >= 125) {
+        xMaxRot = 0;
+        xMinRot = 0;
+        xFontSize = 11.5;
+    } else if (slotW >= 85) {
+        xMaxRot = 24;
+        xMinRot = 18;
+        xFontSize = 10.5;
+    }
+
+    const barRadius = barW >= 32 ? 6 : (barW >= 22 ? 4 : 3);
+    const barLabelFontSize = barW >= 34 ? 11 : (barW >= 24 ? 10 : 9.5);
+
+    return {
+        desiredW,
+        barW,
+        categoryPercentage,
+        barPercentage,
+        barRadius,
+        xMaxRot,
+        xMinRot,
+        xFontSize,
+        barLabelFontSize,
+    };
+}
+
 function renderKpiChart(key) {
     const canvas = document.getElementById('chartKpi_' + key);
     const inner = document.getElementById('chartInner_' + key);
@@ -1834,8 +1894,6 @@ function renderKpiChart(key) {
                 label: 'Input ' + m.label,
                 data: list.map(c => Number((c.ocss || [])[m.idx] || 0)),
                 backgroundColor: EDITORIAL_PALETTE[m.idx % EDITORIAL_PALETTE.length],
-                borderRadius: 3,
-                maxBarThickness: 26,
             }));
             targetVal = null;
             if (headlineEl) headlineEl.textContent = `Distribusi input sekolah mitra per bulan (${rangeLabel}) di ${list.length} kampus`;
@@ -1847,15 +1905,11 @@ function renderKpiChart(key) {
                     label: 'Total Sekolah Mitra (Klaster Aktif)',
                     data: list.map(c => Number(c.ocss_total || 0)),
                     backgroundColor: '#1D56D8',
-                    borderRadius: 3,
-                    maxBarThickness: 28,
                 },
                 {
                     label: 'Diverifikasi BJS (Aktif)',
                     data: list.map(c => Number(c.bjs_active || 0)),
                     backgroundColor: '#0A7E5C',
-                    borderRadius: 3,
-                    maxBarThickness: 28,
                 },
             ];
             targetVal = tgt;
@@ -1870,8 +1924,6 @@ function renderKpiChart(key) {
                 label: 'BJS Aktif (' + m.label + ')',
                 data: list.map(c => Number((c.bjs_monthly_active || [])[m.idx] || 0)),
                 backgroundColor: EDITORIAL_PALETTE[m.idx % EDITORIAL_PALETTE.length],
-                borderRadius: 3,
-                maxBarThickness: 26,
             }));
             if (headlineEl) headlineEl.textContent = `Verifikasi BJS Aktif per bulan sepanjang ${rangeLabel}`;
             if (captionEl) captionEl.textContent = `Satuan: sekolah terverifikasi BJS Aktif per bulan (bjs_verified_at) pada rentang ${rangeLabel}.`;
@@ -1882,22 +1934,16 @@ function renderKpiChart(key) {
                     label: 'Total Sekolah Mitra',
                     data: list.map(c => Number(c.ocss_total || 0)),
                     backgroundColor: '#1D56D8',
-                    borderRadius: 3,
-                    maxBarThickness: 24,
                 },
                 {
                     label: 'MoU Terupload',
                     data: list.map(c => Number(c.mou_uploaded || 0)),
                     backgroundColor: '#D47316',
-                    borderRadius: 3,
-                    maxBarThickness: 24,
                 },
                 {
                     label: 'BJS Aktif Terverifikasi',
                     data: list.map(c => Number(c.bjs_active || 0)),
                     backgroundColor: '#0A7E5C',
-                    borderRadius: 3,
-                    maxBarThickness: 24,
                 },
             ];
             if (headlineEl) {
@@ -1915,8 +1961,6 @@ function renderKpiChart(key) {
             label: m.label,
             data: list.map(c => Number((c[key] || [])[m.idx] || 0)),
             backgroundColor: EDITORIAL_PALETTE[m.idx % EDITORIAL_PALETTE.length],
-            borderRadius: 3,
-            maxBarThickness: 26,
         }));
         targetVal = tgt;
         targetLbl = 'Target: ' + tgt;
@@ -1939,12 +1983,18 @@ function renderKpiChart(key) {
         helperEl.textContent = `Menampilkan ${list.length} dari ${totalUnits} kampus · ${activeMonths.length} bulan dipilih`;
     }
 
-    // Dynamic horizontal width so many campuses + multi-month bars never squish
-    const containerW = scrollWrap ? Math.max(680, scrollWrap.clientWidth - 4) : 920;
-    const perCampusPx = Math.max(58, (seriesCount * 20) + 30);
-    const desiredW = Math.max(containerW, list.length * perCampusPx);
+    // Adaptive bar geometry + dynamic horizontal scroll width based on campus count & viewport
+    const containerW = scrollWrap ? Math.max(420, scrollWrap.clientWidth - 4) : 920;
+    const layout = computeAdaptiveBarLayout(list.length, seriesCount, containerW);
+    datasets = datasets.map(ds => ({
+        ...ds,
+        maxBarThickness: layout.barW,
+        categoryPercentage: layout.categoryPercentage,
+        barPercentage: layout.barPercentage,
+        borderRadius: layout.barRadius,
+    }));
     if (inner) {
-        inner.style.width = desiredW + 'px';
+        inner.style.width = layout.desiredW + 'px';
     }
 
     // Compute suggested max with headroom for labels + target line
@@ -1982,6 +2032,7 @@ function renderKpiChart(key) {
                     targetValue: targetVal,
                     targetLabel: targetLbl,
                     showBarLabels: true,
+                    barLabelFontSize: layout.barLabelFontSize,
                 },
             },
             scales: {
@@ -1989,9 +2040,9 @@ function renderKpiChart(key) {
                     ticks: {
                         color: txtColor,
                         autoSkip: false,
-                        maxRotation: 40,
-                        minRotation: 30,
-                        font: { size: 10, weight: '600' },
+                        maxRotation: layout.xMaxRot,
+                        minRotation: layout.xMinRot,
+                        font: { size: layout.xFontSize, weight: '600' },
                     },
                     grid: { display: false },
                 },
@@ -2065,6 +2116,8 @@ function renderSlide8Chart() {
 
     const txtColor = chartCommonTextColor();
     const stratKeys = ['octe', 'octh', 'ocss', 'ocfo', 'ocfs', 'bjs_monthly_active'];
+    const wrapW = canvas.parentElement?.clientWidth || 460;
+    const layout = computeAdaptiveBarLayout(6, activeMonths.length, wrapW);
 
     chartInstances['slide8'] = new Chart(canvas, {
         type: 'bar',
@@ -2074,7 +2127,10 @@ function renderSlide8Chart() {
                 label: m.short,
                 data: stratKeys.map(k => Number((campus[k] || [])[m.idx] || 0)),
                 backgroundColor: EDITORIAL_PALETTE[m.idx % EDITORIAL_PALETTE.length],
-                borderRadius: 4,
+                maxBarThickness: layout.barW,
+                categoryPercentage: layout.categoryPercentage,
+                barPercentage: layout.barPercentage,
+                borderRadius: layout.barRadius,
             })),
         },
         options: {
@@ -2083,7 +2139,7 @@ function renderSlide8Chart() {
             layout: { padding: { top: 18 } },
             plugins: {
                 legend: { labels: { color: txtColor, font: { weight: '700' } } },
-                kpiEditorial: { showBarLabels: true, targetValue: null },
+                kpiEditorial: { showBarLabels: true, targetValue: null, barLabelFontSize: layout.barLabelFontSize },
             },
             scales: {
                 x: { ticks: { color: txtColor }, grid: { display: false } },
@@ -2092,6 +2148,15 @@ function renderSlide8Chart() {
         },
     });
 }
+
+let kpiChartResizeTimer = null;
+window.addEventListener('resize', () => {
+    clearTimeout(kpiChartResizeTimer);
+    kpiChartResizeTimer = setTimeout(() => rebuildAllCharts(), 120);
+});
+document.addEventListener('fullscreenchange', () => {
+    setTimeout(() => rebuildAllCharts(), 120);
+});
 
 function renderSlide9() {
     const val = document.getElementById('slide9CampusSelect')?.value || 'all';
