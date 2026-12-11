@@ -7,6 +7,13 @@ use Symfony\Component\HttpFoundation\Response;
 final class LegacyResponse
 {
     private array $headers = [];
+    private int $statusCode = 200;
+
+    public function setStatusCode(int $status): self
+    {
+        $this->statusCode = $status;
+        return $this;
+    }
 
     public function setHeader(string $name, string $value): self
     {
@@ -14,17 +21,21 @@ final class LegacyResponse
         return $this;
     }
 
-    public function setJSON(mixed $data, int $status = 200): Response
+    public function setJSON(mixed $data, ?int $status = null): Response
     {
-        $response = response()->json($data, $status, $this->headers);
+        $finalStatus = $status ?? $this->statusCode;
+        $response = response()->json($data, $finalStatus, $this->headers);
         $this->headers = [];
+        $this->statusCode = 200;
         return $response;
     }
 
-    public function setBody(string $body): Response
+    public function setBody(string $body, ?int $status = null): Response
     {
-        $response = response($body, 200, $this->headers);
+        $finalStatus = $status ?? $this->statusCode;
+        $response = response($body, $finalStatus, $this->headers);
         $this->headers = [];
+        $this->statusCode = 200;
         return $response;
     }
 

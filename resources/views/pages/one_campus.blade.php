@@ -1382,14 +1382,27 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                         $pendaftarVal = (int) ($row['pendaftar_count'] ?? 0);
                         $daftarUlangVal = (int) ($row['daftar_ulang_count'] ?? 0);
                         $pageCampusFilterArg = (int) ($selectedOneCampusId ?? 0);
+                        $rowNpsnAttr = esc((string) ($row['npsn'] ?? ''), 'attr');
+                        $rowPeriodAttr = esc((string) ($row['pmb_period'] ?? ($defaultPmbPeriod ?? 'Agustus 2026 - September 2027')), 'attr');
+                        $rowCampusNameAttr = esc((string) ($row['campus_name'] ?? '-'), 'attr');
+                        $rowCampusIdAttr = (int) ($row['campus_id'] ?? 0);
+                        $rowBjsStatusAttr = esc($bjsStatusRow, 'attr');
                         ?>
                         <td style="text-align: center; vertical-align: middle;">
                             <?php if ($isBjsActive): ?>
                                 <button type="button"
                                         class="ocss-stat-count-btn is-pendaftar <?= $pendaftarVal > 0 ? 'has-value' : '' ?>"
                                         data-school-pendaftar-count="<?= (int) $row['id'] ?>"
-                                        onclick="showSchoolStudents(<?= (int) $row['id'] ?>, '<?= esc($row['school_name'], 'js') ?>', 'pendaftar', <?= $pageCampusFilterArg ?>)"
-                                        title="Klik untuk melihat data Pendaftar (Proses di PMB UBSI) &amp; Cetak PDF">
+                                        data-school-id="<?= (int) $row['id'] ?>"
+                                        data-school-name="<?= esc((string) ($row['school_name'] ?? ''), 'attr') ?>"
+                                        data-school-npsn="<?= $rowNpsnAttr ?>"
+                                        data-school-period="<?= $rowPeriodAttr ?>"
+                                        data-school-campus-id="<?= $rowCampusIdAttr ?>"
+                                        data-school-campus-name="<?= $rowCampusNameAttr ?>"
+                                        data-school-bjs-status="<?= $rowBjsStatusAttr ?>"
+                                        data-page-campus-id="<?= $pageCampusFilterArg ?>"
+                                        onclick="openSchoolStudentsFromButton(this, 'pendaftar')"
+                                        title="Klik untuk melihat data Pendaftar (Proses di PMB UBSI) &amp; Download PDF">
                                     <?= esc((string) $pendaftarVal) ?>
                                 </button>
                             <?php else: ?>
@@ -1401,8 +1414,16 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
                                 <button type="button"
                                         class="ocss-stat-count-btn is-du <?= $daftarUlangVal > 0 ? 'has-value' : '' ?>"
                                         data-school-du-count="<?= (int) $row['id'] ?>"
-                                        onclick="showSchoolStudents(<?= (int) $row['id'] ?>, '<?= esc($row['school_name'], 'js') ?>', 'daftar_ulang', <?= $pageCampusFilterArg ?>)"
-                                        title="Klik untuk melihat data Mahasiswa Baru (Sudah Daftar Ulang) &amp; Cetak PDF">
+                                        data-school-id="<?= (int) $row['id'] ?>"
+                                        data-school-name="<?= esc((string) ($row['school_name'] ?? ''), 'attr') ?>"
+                                        data-school-npsn="<?= $rowNpsnAttr ?>"
+                                        data-school-period="<?= $rowPeriodAttr ?>"
+                                        data-school-campus-id="<?= $rowCampusIdAttr ?>"
+                                        data-school-campus-name="<?= $rowCampusNameAttr ?>"
+                                        data-school-bjs-status="<?= $rowBjsStatusAttr ?>"
+                                        data-page-campus-id="<?= $pageCampusFilterArg ?>"
+                                        onclick="openSchoolStudentsFromButton(this, 'daftar_ulang')"
+                                        title="Klik untuk melihat data Mahasiswa Baru (Sudah Daftar Ulang) &amp; Download PDF">
                                     <?= esc((string) $daftarUlangVal) ?>
                                 </button>
                             <?php else: ?>
@@ -1882,6 +1903,7 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
             <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 5px;">
                 <span id="modalStudentPeriodBadge" class="status status-aktif" style="font-size: 0.74rem;">Klaster PMB</span>
                 <span id="modalStudentNpsnBadge" class="ocss-chip ocss-chip-mono" style="font-size: 0.74rem;">NPSN: -</span>
+                <span id="modalStudentCampusBadge" class="ocss-chip ocss-chip-campus" style="font-size: 0.74rem;">Kampus: -</span>
                 <span id="modalStudentBjsBadge" class="status status-selesai" style="font-size: 0.74rem;">&#10003; BJS Aktif</span>
             </div>
         </div>
@@ -1889,11 +1911,14 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
             <button type="button" id="btnToggleAddStudent" class="ghost-button compact-button" onclick="toggleStudentAddForm()" style="display: none; font-weight: 700; color: #059669; border-color: #6ee7b7;">
                 + Tambah Data
             </button>
-            <button type="button" class="primary-button compact-button" onclick="printModalStudents(false)" style="background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; font-weight: 700;">
-                &#128424; Print PDF
+            <button type="button" class="primary-button compact-button" onclick="downloadModalStudentsPdf(false)" style="background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; font-weight: 700;" title="Unduh langsung file PDF untuk tab aktif">
+                &#128229; Download PDF
             </button>
-            <button type="button" class="ghost-button compact-button" onclick="printModalStudents(true)" style="font-weight: 700; color: #1d4ed8; border-color: #93c5fd;" title="Cetak gabungan Mahasiswa Daftar Ulang dan Pendaftar">
-                &#128424; PDF Semua
+            <button type="button" class="ghost-button compact-button" onclick="downloadModalStudentsPdf(true)" style="font-weight: 700; color: #1d4ed8; border-color: #93c5fd;" title="Unduh PDF gabungan Mahasiswa Daftar Ulang dan Pendaftar">
+                &#128229; PDF Semua
+            </button>
+            <button type="button" class="ghost-button compact-button" onclick="printModalStudents(false)" style="font-weight: 700; color: #475569; border-color: #cbd5e1;" title="Buka halaman cetak A4 browser">
+                &#128424; Cetak
             </button>
             <button type="button" class="ghost-button compact-button" onclick="document.getElementById('dialog-school-students').close()" style="font-size: 1rem; padding: 4px 10px;">&#10005;</button>
         </div>
@@ -1978,11 +2003,9 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
 
     <div id="modalKampusJurusanSummary" style="display: none; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: 10px;"></div>
 
-    <div id="modalStudentLoading" style="text-align: center; padding: 26px 0; color: var(--text-muted, #64748b);">
-        Memuat data pendaftar &amp; mahasiswa daftar ulang...
-    </div>
+    <div id="modalStudentErrorBox" style="display: none; margin-bottom: 10px; padding: 10px 14px; border-radius: 8px; background: #fef2f2; border: 1px solid #fecaca; color: #b91c1c; font-size: 0.82rem; font-weight: 600;"></div>
 
-    <div id="modalStudentContent" style="display: none; max-height: 410px; overflow: auto; border: 1px solid var(--border-color, #e2e8f0); border-radius: 10px;">
+    <div id="modalStudentContent" style="min-height: 120px; max-height: 410px; overflow: auto; border: 1px solid var(--border-color, #e2e8f0); border-radius: 10px;">
         <table class="data-table bjs-student-table" style="width: 100%; font-size: 0.82rem; margin: 0;">
             <thead>
                 <tr>
@@ -2001,9 +2024,9 @@ $dateTimeLocalValue = static fn (mixed $value): string => strtotime((string) $va
     </div>
 
     <div style="margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--border-color, #e2e8f0); display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px;">
-        <span id="modalStudentFooterNote" style="font-size: 0.78rem; color: var(--text-muted, #64748b);">Klik angka pada kolom Pendaftar / Mahasiswa Daftar Ulang atau tombol Print PDF untuk mengunduh PDF.</span>
+        <span id="modalStudentFooterNote" style="font-size: 0.78rem; color: var(--text-muted, #64748b);">Klik Download PDF untuk mengunduh laporan sekolah ini dalam format PDF.</span>
         <div style="display: flex; gap: 8px;">
-            <button type="button" class="ghost-button compact-button" onclick="printModalStudents(false)" style="color: #1d4ed8; border-color: #93c5fd; font-weight: 700;">&#128424; Print PDF</button>
+            <button type="button" class="ghost-button compact-button" onclick="downloadModalStudentsPdf(false)" style="color: #1d4ed8; border-color: #93c5fd; font-weight: 700;">&#128229; Download PDF</button>
             <button type="button" class="ghost-button" onclick="document.getElementById('dialog-school-students').close()">Tutup</button>
         </div>
     </div>
@@ -2628,13 +2651,22 @@ document.addEventListener('click', function(e) {
 });
 </script>
 
+<script src="https://cdn.jsdelivr.net/npm/jspdf@2.5.1/dist/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf-autotable@3.8.2/dist/jspdf.plugin.autotable.min.js"></script>
 <script>
 const BJS_CSRF_TOKEN_NAME = <?= json_encode(csrf_token()) ?>;
 const bjsCsrfHash = <?= json_encode(csrf_hash()) ?>;
+const BJS_SCHOOLS_BASE_URL = <?= json_encode(rtrim(site_url('one-campus/schools'), '/')) ?>;
+const BJS_STUDENTS_BASE_URL = <?= json_encode(rtrim(site_url('one-campus/students'), '/')) ?>;
 
 let studentModalState = {
     schoolId: 0,
     schoolName: '',
+    schoolNpsn: '-',
+    schoolPeriod: 'Periode PMB',
+    schoolCampusId: 0,
+    schoolCampusName: '-',
+    schoolBjsStatus: 'Aktif',
     activeTab: 'daftar_ulang',
     printUrl: '',
     canManage: false,
@@ -2648,6 +2680,23 @@ let studentModalState = {
     availableJurusans: [],
     kampusJurusanSummary: [],
 };
+
+function openSchoolStudentsFromButton(btn, initialTab) {
+    if (!btn) return;
+    const d = btn.dataset || {};
+    const schoolId = Number(d.schoolId || 0);
+    const schoolName = d.schoolName || '';
+    const pageCid = Number(d.pageCampusId || 0);
+    const meta = {
+        npsn: d.schoolNpsn || '',
+        pmb_period: d.schoolPeriod || '',
+        campus_id: Number(d.schoolCampusId || 0),
+        campus_name: d.schoolCampusName || '',
+        bjs_status: d.schoolBjsStatus || 'Aktif',
+    };
+    const initialCampusFilter = pageCid > 0 ? pageCid : (meta.campus_id > 0 ? meta.campus_id : 0);
+    showSchoolStudents(schoolId, schoolName, initialTab, initialCampusFilter, false, meta);
+}
 
 function syncRowStudentCounts(schoolId, counts) {
     if (!counts) return;
@@ -2665,39 +2714,66 @@ function syncRowStudentCounts(schoolId, counts) {
     }
 }
 
-function showSchoolStudents(schoolId, schoolName, initialTab = 'daftar_ulang', campusId = null, keepJurusan = false) {
-    const dialog = document.getElementById('dialog-school-students');
-    const loading = document.getElementById('modalStudentLoading');
-    const content = document.getElementById('modalStudentContent');
-    const tableBody = document.getElementById('modalStudentTableBody');
+function applyStudentModalHeaderBadges() {
     const nameEl = document.getElementById('modalStudentSchoolName');
     const periodEl = document.getElementById('modalStudentPeriodBadge');
     const npsnEl = document.getElementById('modalStudentNpsnBadge');
+    const campusEl = document.getElementById('modalStudentCampusBadge');
+    const bjsEl = document.getElementById('modalStudentBjsBadge');
+
+    if (nameEl) nameEl.textContent = studentModalState.schoolName || 'Data Pendaftar & Mahasiswa Daftar Ulang';
+    if (periodEl) periodEl.textContent = studentModalState.schoolPeriod || 'Periode PMB';
+    if (npsnEl) npsnEl.textContent = 'NPSN: ' + (studentModalState.schoolNpsn || '-');
+    if (campusEl) campusEl.textContent = 'Kampus: ' + (studentModalState.schoolCampusName || '-');
+    if (bjsEl) bjsEl.innerHTML = '&#10003; BJS ' + escapeHtml(studentModalState.schoolBjsStatus || 'Aktif');
+}
+
+function showSchoolStudents(schoolId, schoolName, initialTab = 'daftar_ulang', campusId = null, keepJurusan = false, initialMeta = null) {
+    const dialog = document.getElementById('dialog-school-students');
+    const errBox = document.getElementById('modalStudentErrorBox');
+    const tableBody = document.getElementById('modalStudentTableBody');
     const searchEl = document.getElementById('modalStudentSearch');
     const addBox = document.getElementById('modalStudentAddBox');
     const summaryWrap = document.getElementById('modalKampusJurusanSummary');
+    const totalEl = document.getElementById('modalStudentTotal');
+    const filterCampusSel = document.getElementById('modalFilterCampus');
 
     studentModalState.schoolId = Number(schoolId);
     studentModalState.schoolName = schoolName || '';
     studentModalState.activeTab = (initialTab === 'pendaftar') ? 'pendaftar' : 'daftar_ulang';
+
+    if (initialMeta) {
+        studentModalState.schoolNpsn = (initialMeta.npsn && String(initialMeta.npsn).trim() !== '') ? String(initialMeta.npsn).trim() : '-';
+        studentModalState.schoolPeriod = initialMeta.pmb_period || 'Periode PMB';
+        studentModalState.schoolCampusId = Number(initialMeta.campus_id || 0);
+        studentModalState.schoolCampusName = initialMeta.campus_name || '-';
+        studentModalState.schoolBjsStatus = initialMeta.bjs_status || 'Aktif';
+    }
+
     if (campusId !== null) {
         studentModalState.campusIdFilter = Number(campusId || 0);
     }
     if (!keepJurusan) {
         studentModalState.jurusanFilter = '';
+        studentModalState.pendaftar = [];
+        studentModalState.daftar_ulang = [];
     }
 
-    if (nameEl) nameEl.textContent = schoolName || 'Data Pendaftar & Mahasiswa Daftar Ulang';
     if (searchEl && !keepJurusan) searchEl.value = '';
     if (addBox) addBox.style.display = 'none';
-    if (summaryWrap) summaryWrap.style.display = 'none';
-    if (loading) {
-        loading.style.display = 'block';
-        loading.textContent = 'Memuat data pendaftar & mahasiswa daftar ulang...';
+    if (errBox) {
+        errBox.style.display = 'none';
+        errBox.textContent = '';
     }
-    if (content) content.style.display = 'none';
+    if (summaryWrap) summaryWrap.style.display = 'none';
     if (tableBody) tableBody.innerHTML = '';
+    if (totalEl) totalEl.textContent = 'Memuat data...';
 
+    if (filterCampusSel && studentModalState.schoolCampusId > 0 && studentModalState.schoolCampusName !== '-') {
+        filterCampusSel.innerHTML = `<option value="">Semua Kampus</option><option value="${studentModalState.schoolCampusId}" ${studentModalState.campusIdFilter === studentModalState.schoolCampusId ? 'selected' : ''}>${escapeHtml(studentModalState.schoolCampusName)}</option>`;
+    }
+
+    applyStudentModalHeaderBadges();
     updateStudentModalTabButtons();
     if (!dialog.open) dialog.showModal();
 
@@ -2707,20 +2783,32 @@ function showSchoolStudents(schoolId, schoolName, initialTab = 'daftar_ulang', c
     }
     const qs = params.toString() ? ('?' + params.toString()) : '';
 
-    fetch('<?= site_url('one-campus/schools/') ?>' + schoolId + '/students' + qs)
-        .then(res => res.json())
+    fetch(BJS_SCHOOLS_BASE_URL + '/' + schoolId + '/students' + qs, {
+        headers: {
+            'Accept': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+        },
+    })
+        .then(async res => {
+            const cType = (res.headers.get('content-type') || '').toLowerCase();
+            if (!res.ok || !cType.includes('application/json')) {
+                throw new Error('HTTP ' + res.status + ' — Respons server bukan JSON (pastikan Anda masih login).');
+            }
+            return res.json();
+        })
         .then(data => {
-            if (loading) loading.style.display = 'none';
-            if (content) content.style.display = 'block';
-
             if (data.status !== 'success') {
-                if (tableBody) tableBody.innerHTML = `<tr><td colspan="8" style="text-align:center; padding:18px; color:#dc2626;">${escapeHtml(data.message || 'Gagal memuat data.')}</td></tr>`;
+                if (errBox) {
+                    errBox.textContent = data.message || 'Gagal memuat data sekolah.';
+                    errBox.style.display = 'block';
+                }
+                if (totalEl) totalEl.textContent = '0 Data';
                 return;
             }
 
             studentModalState.pendaftar = Array.isArray(data.pendaftar) ? data.pendaftar : [];
             studentModalState.daftar_ulang = Array.isArray(data.daftar_ulang) ? data.daftar_ulang : [];
-            studentModalState.printUrl = data.school?.print_url || ('<?= site_url('one-campus/schools/') ?>' + schoolId + '/students/print');
+            studentModalState.printUrl = data.school?.print_url || (BJS_SCHOOLS_BASE_URL + '/' + schoolId + '/students/print');
             studentModalState.canManage = Boolean(data.can_manage);
             studentModalState.campusLocked = Boolean(data.campus_locked);
             studentModalState.campusIdFilter = Number(data.active_campus_id || 0);
@@ -2729,16 +2817,19 @@ function showSchoolStudents(schoolId, schoolName, initialTab = 'daftar_ulang', c
             studentModalState.availableJurusans = Array.isArray(data.available_jurusans) ? data.available_jurusans : [];
             studentModalState.kampusJurusanSummary = Array.isArray(data.kampus_jurusan_summary) ? data.kampus_jurusan_summary : [];
 
-            if (periodEl) periodEl.textContent = data.school?.pmb_period || 'Periode PMB';
-            if (npsnEl) npsnEl.textContent = 'NPSN: ' + (data.school?.npsn || '-');
+            studentModalState.schoolName = data.school?.school_name || studentModalState.schoolName;
+            studentModalState.schoolNpsn = (data.school?.npsn && data.school.npsn !== '-') ? data.school.npsn : (studentModalState.schoolNpsn || '-');
+            studentModalState.schoolPeriod = data.school?.pmb_period || studentModalState.schoolPeriod || 'Periode PMB';
+            studentModalState.schoolCampusId = Number(data.school?.campus_id || studentModalState.schoolCampusId || 0);
+            studentModalState.schoolCampusName = data.school?.campus_name || studentModalState.schoolCampusName || '-';
+            studentModalState.schoolBjsStatus = data.school?.bjs_status || studentModalState.schoolBjsStatus || 'Aktif';
+            applyStudentModalHeaderBadges();
 
             const addBtn = document.getElementById('btnToggleAddStudent');
             const actionTh = document.getElementById('modalStudentActionTh');
             if (addBtn) addBtn.style.display = studentModalState.canManage ? 'inline-flex' : 'none';
             if (actionTh) actionTh.style.display = studentModalState.canManage ? '' : 'none';
 
-            // Populate modal Kampus & Jurusan filter dropdowns
-            const filterCampusSel = document.getElementById('modalFilterCampus');
             if (filterCampusSel) {
                 const campusSource = studentModalState.availableCampuses.length > 0
                     ? studentModalState.availableCampuses
@@ -2768,10 +2859,11 @@ function showSchoolStudents(schoolId, schoolName, initialTab = 'daftar_ulang', c
             renderStudentModalRows();
         })
         .catch(err => {
-            if (loading) {
-                loading.style.display = 'block';
-                loading.textContent = 'Gagal memuat data: ' + err;
+            if (errBox) {
+                errBox.textContent = 'Gagal memuat data: ' + (err?.message || err);
+                errBox.style.display = 'block';
             }
+            if (totalEl) totalEl.textContent = '0 Data';
         });
 }
 
@@ -2871,9 +2963,8 @@ function renderStudentModalRows() {
     const catLabel = isPendaftar ? 'Pendaftar (Proses PMB)' : 'Mahasiswa Baru (Daftar Ulang)';
     if (totalEl) totalEl.textContent = `${rows.length} dari ${rawList.length} ${catLabel}`;
 
-    const colSpan = studentModalState.canManage ? 8 : 7;
     if (rows.length === 0) {
-        tableBody.innerHTML = `<tr><td colspan="${colSpan}" style="text-align: center; color: var(--text-muted, #64748b); padding: 24px;">Belum ada data ${escapeHtml(catLabel.toLowerCase())} untuk sekolah ini.</td></tr>`;
+        tableBody.innerHTML = '';
         return;
     }
 
@@ -2931,7 +3022,7 @@ function submitModalStudentAdd(e) {
     fd.append(BJS_CSRF_TOKEN_NAME, bjsCsrfHash);
 
     if (btn) btn.disabled = true;
-    fetch('<?= site_url('one-campus/schools/') ?>' + studentModalState.schoolId + '/students', {
+    fetch(BJS_SCHOOLS_BASE_URL + '/' + studentModalState.schoolId + '/students', {
         method: 'POST',
         headers: {
             'Accept': 'application/json',
@@ -2940,12 +3031,21 @@ function submitModalStudentAdd(e) {
         },
         body: fd,
     })
-    .then(res => res.json())
+    .then(async res => {
+        const cType = (res.headers.get('content-type') || '').toLowerCase();
+        if (!cType.includes('application/json')) {
+            throw new Error('HTTP ' + res.status + ' — Respons server tidak valid.');
+        }
+        return res.json();
+    })
     .then(data => {
         if (btn) btn.disabled = false;
         if (data.status !== 'success') {
             alert(data.message || 'Gagal menyimpan data mahasiswa.');
             return;
+        }
+        if (data.counts) {
+            syncRowStudentCounts(studentModalState.schoolId, data.counts);
         }
         const chosenStage = fd.get('stage') === 'pendaftar' ? 'pendaftar' : 'daftar_ulang';
         form.reset();
@@ -2955,7 +3055,7 @@ function submitModalStudentAdd(e) {
     })
     .catch(err => {
         if (btn) btn.disabled = false;
-        alert('Gagal menyimpan data: ' + err);
+        alert('Gagal menyimpan data: ' + (err?.message || err));
     });
     return false;
 }
@@ -2965,7 +3065,7 @@ function toggleStudentStageAjax(studentId, nextStage) {
     fd.append('stage', nextStage);
     fd.append(BJS_CSRF_TOKEN_NAME, bjsCsrfHash);
 
-    fetch('<?= site_url('one-campus/students/') ?>' + studentId + '/status', {
+    fetch(BJS_STUDENTS_BASE_URL + '/' + studentId + '/status', {
         method: 'POST',
         headers: {
             'Accept': 'application/json',
@@ -2974,15 +3074,24 @@ function toggleStudentStageAjax(studentId, nextStage) {
         },
         body: fd,
     })
-    .then(res => res.json())
+    .then(async res => {
+        const cType = (res.headers.get('content-type') || '').toLowerCase();
+        if (!cType.includes('application/json')) {
+            throw new Error('HTTP ' + res.status + ' — Respons server tidak valid.');
+        }
+        return res.json();
+    })
     .then(data => {
         if (data.status !== 'success') {
             alert(data.message || 'Gagal memperbarui status.');
             return;
         }
+        if (data.counts) {
+            syncRowStudentCounts(studentModalState.schoolId, data.counts);
+        }
         showSchoolStudents(studentModalState.schoolId, studentModalState.schoolName, studentModalState.activeTab);
     })
-    .catch(err => alert('Gagal memperbarui status: ' + err));
+    .catch(err => alert('Gagal memperbarui status: ' + (err?.message || err)));
 }
 
 function deleteStudentAjax(studentId, studentName) {
@@ -2990,7 +3099,7 @@ function deleteStudentAjax(studentId, studentName) {
     const fd = new FormData();
     fd.append(BJS_CSRF_TOKEN_NAME, bjsCsrfHash);
 
-    fetch('<?= site_url('one-campus/students/') ?>' + studentId + '/delete', {
+    fetch(BJS_STUDENTS_BASE_URL + '/' + studentId + '/delete', {
         method: 'POST',
         headers: {
             'Accept': 'application/json',
@@ -2999,19 +3108,137 @@ function deleteStudentAjax(studentId, studentName) {
         },
         body: fd,
     })
-    .then(res => res.json())
+    .then(async res => {
+        const cType = (res.headers.get('content-type') || '').toLowerCase();
+        if (!cType.includes('application/json')) {
+            throw new Error('HTTP ' + res.status + ' — Respons server tidak valid.');
+        }
+        return res.json();
+    })
     .then(data => {
         if (data.status !== 'success') {
             alert(data.message || 'Gagal menghapus data.');
             return;
         }
+        if (data.counts) {
+            syncRowStudentCounts(studentModalState.schoolId, data.counts);
+        }
         showSchoolStudents(studentModalState.schoolId, studentModalState.schoolName, studentModalState.activeTab);
     })
-    .catch(err => alert('Gagal menghapus data: ' + err));
+    .catch(err => alert('Gagal menghapus data: ' + (err?.message || err)));
+}
+
+function buildModalStudentTableRowsForPdf(rawRows) {
+    const query = String(document.getElementById('modalStudentSearch')?.value || '').trim().toLowerCase();
+    const rows = query === ''
+        ? rawRows
+        : rawRows.filter(s => [s.student_name, s.kontak, s.registration_no, s.pmb_period, s.campus_name, s.study_program, s.tgl_reg, s.status].join(' ').toLowerCase().includes(query));
+
+    return rows.map((s, idx) => {
+        const cParts = [];
+        if (s.campus_name && s.campus_name !== '-') cParts.push(s.campus_name);
+        if (s.study_program && s.study_program !== '-') cParts.push(s.study_program);
+        const nama = s.registration_no && s.registration_no !== '-'
+            ? `${s.student_name || '-'}\n(${s.registration_no})`
+            : (s.student_name || '-');
+        return [
+            String(idx + 1),
+            nama,
+            s.kontak || '-',
+            s.pmb_period || '-',
+            cParts.length > 0 ? cParts.join(' / ') : '-',
+            s.tgl_reg || '-',
+            s.status || '-',
+        ];
+    });
+}
+
+function downloadModalStudentsPdf(includeAllTabs) {
+    if (!window.jspdf || !window.jspdf.jsPDF) {
+        printModalStudents(includeAllTabs);
+        return;
+    }
+
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    if (typeof doc.autoTable !== 'function') {
+        printModalStudents(includeAllTabs);
+        return;
+    }
+
+    const lists = getJurusanFilteredLists();
+    const activeCampusText = studentModalState.campusIdFilter > 0
+        ? (document.getElementById('modalFilterCampus')?.selectedOptions?.[0]?.textContent || studentModalState.schoolCampusName)
+        : (studentModalState.schoolCampusName || 'Semua Kampus');
+
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.text(studentModalState.schoolName || 'Laporan BJS Sekolah', 14, 15);
+
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9.5);
+    doc.text(
+        `NPSN: ${studentModalState.schoolNpsn || '-'}  |  Kampus Pengaju: ${studentModalState.schoolCampusName || '-'}  |  Periode: ${studentModalState.schoolPeriod || '-'}  |  Status BJS: ${studentModalState.schoolBjsStatus || 'Aktif'}`,
+        14,
+        21
+    );
+
+    let filterInfo = `Filter Kampus: ${activeCampusText}`;
+    if (studentModalState.jurusanFilter) {
+        filterInfo += `  |  Jurusan/Prodi: ${studentModalState.jurusanFilter}`;
+    }
+    doc.text(filterInfo, 14, 26.5);
+
+    let cursorY = 32;
+    const sections = [];
+    if (includeAllTabs || studentModalState.activeTab === 'daftar_ulang') {
+        sections.push({
+            title: `Mahasiswa Baru (Sudah Daftar Ulang) (${lists.daftarUlang.length})`,
+            rows: buildModalStudentTableRowsForPdf(lists.daftarUlang),
+            headBg: [22, 163, 74],
+        });
+    }
+    if (includeAllTabs || studentModalState.activeTab === 'pendaftar') {
+        sections.push({
+            title: `Pendaftar (Proses di PMB UBSI) (${lists.pendaftar.length})`,
+            rows: buildModalStudentTableRowsForPdf(lists.pendaftar),
+            headBg: [2, 132, 199],
+        });
+    }
+
+    sections.forEach((sec, idx) => {
+        if (idx > 0 && cursorY > 155) {
+            doc.addPage();
+            cursorY = 16;
+        }
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(10.5);
+        doc.text(sec.title, 14, cursorY);
+
+        doc.autoTable({
+            startY: cursorY + 3,
+            head: [['No', 'Nama Mahasiswa', 'Kontak', 'Periode', 'Kampus/Jurusan', 'Tgl.Reg', 'Status']],
+            body: sec.rows,
+            theme: 'grid',
+            styles: { fontSize: 8.5, cellPadding: 2.5, overflow: 'linebreak' },
+            headStyles: { fillColor: sec.headBg, textColor: 255, fontStyle: 'bold' },
+            columnStyles: {
+                0: { cellWidth: 11, halign: 'center' },
+                5: { cellWidth: 24 },
+            },
+            margin: { left: 14, right: 14 },
+        });
+
+        cursorY = (doc.lastAutoTable ? doc.lastAutoTable.finalY : cursorY + 20) + 9;
+    });
+
+    const safeSchool = String(studentModalState.schoolName || 'BJS-Sekolah').replace(/[^A-Za-z0-9_-]+/g, '_');
+    const suffix = includeAllTabs ? 'Semua' : (studentModalState.activeTab === 'pendaftar' ? 'Pendaftar' : 'Daftar-Ulang');
+    doc.save(`${safeSchool}-${suffix}.pdf`);
 }
 
 function printModalStudents(includeAllTabs) {
-    const base = studentModalState.printUrl || ('<?= site_url('one-campus/schools/') ?>' + studentModalState.schoolId + '/students/print');
+    const base = studentModalState.printUrl || (BJS_SCHOOLS_BASE_URL + '/' + studentModalState.schoolId + '/students/print');
     const params = new URLSearchParams();
     params.set('tab', includeAllTabs ? 'all' : studentModalState.activeTab);
     if (studentModalState.campusIdFilter > 0) {

@@ -10313,6 +10313,106 @@ class EventSuite extends BaseController
         ];
     }
 
+    private function resolveOneCampusSchoolNpsn(array $school): string
+    {
+        $rawNpsn = trim((string) ($school['npsn'] ?? ''));
+        if ($rawNpsn !== '' && $rawNpsn !== '-') {
+            return $rawNpsn;
+        }
+
+        $schoolName = trim((string) ($school['school_name'] ?? ''));
+        if ($schoolName === '') {
+            return '';
+        }
+
+        $normalizeName = static function (string $name): string {
+            $clean = strtoupper(trim(preg_replace('/[.,\-]+/', ' ', $name) ?? $name));
+            $clean = preg_replace('/\s+/', ' ', $clean) ?? $clean;
+            $clean = preg_replace([
+                '/^SMK\s*N(?:EGERI)?\b/',
+                '/^SMA\s*N(?:EGERI)?\b/',
+                '/^MA\s*N(?:EGERI)?\b/',
+                '/^SMK\s*S(?:WASTA)?\b/',
+                '/^SMA\s*S(?:WASTA)?\b/',
+            ], [
+                'SMK NEGERI',
+                'SMA NEGERI',
+                'MA NEGERI',
+                'SMK',
+                'SMA',
+            ], $clean) ?? $clean;
+            return trim($clean);
+        };
+
+        $variants = [$schoolName];
+        $expanded = preg_replace([
+            '/^SMKN\b/i',
+            '/^SMAN\b/i',
+            '/^MAN\b/i',
+            '/^SMKS\b/i',
+            '/^SMAS\b/i',
+        ], [
+            'SMK NEGERI',
+            'SMA NEGERI',
+            'MA NEGERI',
+            'SMK',
+            'SMA',
+        ], $schoolName);
+        if (is_string($expanded) && trim($expanded) !== '' && ! in_array(trim($expanded), $variants, true)) {
+            $variants[] = trim($expanded);
+        }
+        $abbreviated = preg_replace([
+            '/^SMK\s+NEGERI\b/i',
+            '/^SMA\s+NEGERI\b/i',
+        ], [
+            'SMKN',
+            'SMAN',
+        ], $schoolName);
+        if (is_string($abbreviated) && trim($abbreviated) !== '' && ! in_array(trim($abbreviated), $variants, true)) {
+            $variants[] = trim($abbreviated);
+        }
+
+        $targetNorm = $normalizeName($schoolName);
+        $schoolCity = strtoupper(trim((string) ($school['city'] ?? '')));
+
+        try {
+            $nsModel = new \App\Models\NationalSchoolModel();
+            $matches = [];
+            foreach ($variants as $variant) {
+                $candidates = $nsModel->searchSchools($variant, 10);
+                foreach ($candidates as $cand) {
+                    $candName = trim((string) ($cand['name'] ?? ''));
+                    $candNpsn = trim((string) ($cand['npsn'] ?? ''));
+                    if ($candNpsn === '') {
+                        continue;
+                    }
+                    if (strcasecmp($candName, $schoolName) === 0 || $normalizeName($candName) === $targetNorm) {
+                        $matches[] = $cand;
+                    }
+                }
+                if ($matches !== []) {
+                    break;
+                }
+            }
+
+            if ($matches !== []) {
+                if ($schoolCity !== '' && $schoolCity !== '-') {
+                    foreach ($matches as $m) {
+                        $candCity = strtoupper(trim((string) ($m['city'] ?? '')));
+                        if ($candCity !== '' && (str_contains($candCity, $schoolCity) || str_contains($schoolCity, $candCity))) {
+                            return trim((string) $m['npsn']);
+                        }
+                    }
+                }
+                return trim((string) $matches[0]['npsn']);
+            }
+        } catch (\Throwable $e) {
+            // Safe fallback if national_schools table unavailable
+        }
+
+        return '';
+    }
+
     private function computeCampusScopedStudentsData(int $id, array $school, ?int $requestedCampusId = null, string $jurusanFilter = ''): array
     {
         $campusScope = $this->currentOneCampusScope();
@@ -10345,8 +10445,12 @@ class EventSuite extends BaseController
             $formattedAll[] = $this->formatOneCampusStudentRow($row, $school);
         }
 
-        // Distinct campuses & jurusans available in scope, plus grouped Kampus/Jurusan counts
+        // Distinct campuses & jurusans available in scope (always include submitting campus)
         $campusMap = [];
+        $schoolCampusName = trim((string) ($school['campus_name'] ?? ''));
+        if ($schoolCampusId > 0 && $schoolCampusName !== '' && $schoolCampusName !== '-') {
+            $campusMap[$schoolCampusId] = ['id' => $schoolCampusId, 'name' => $schoolCampusName];
+        }
         $jurusanMap = [];
         $summaryGroups = [];
         foreach ($formattedAll as $st) {
@@ -10447,12 +10551,14 @@ class EventSuite extends BaseController
             'campus_code' => (string) ($c['campus_code'] ?? ''),
         ], $visibleCampuses);
 
+        $resolvedNpsn = $this->resolveOneCampusSchoolNpsn($school);
+
         return $this->response->setJSON([
             'status' => 'success',
             'school' => [
                 'id' => (int) $school['id'],
                 'school_name' => (string) ($school['school_name'] ?? ''),
-                'npsn' => (string) ($school['npsn'] ?? '-'),
+                'npsn' => $resolvedNpsn !== '' ? $resolvedNpsn : '-',
                 'city' => (string) ($school['city'] ?? '-'),
                 'campus_id' => isset($school['campus_id']) ? (int) $school['campus_id'] : null,
                 'campus_name' => (string) ($school['campus_name'] ?? '-'),
@@ -10497,10 +10603,18 @@ class EventSuite extends BaseController
         $jurusanFilter = trim((string) ($this->request->getGet('jurusan') ?? ''));
         $scoped = $this->computeCampusScopedStudentsData($id, $school, $requestedCampusId, $jurusanFilter);
 
-        $activeCampusName = '';
+        $resolvedNpsn = $this->resolveOneCampusSchoolNpsn($school);
+        if ($resolvedNpsn !== '') {
+            $school['npsn'] = $resolvedNpsn;
+        }
+
+        $activeCampusName = (string) ($school['campus_name'] ?? '');
         if ($scoped['active_campus_id'] !== null) {
             $allCampuses = (new CampusModel())->findAll();
-            $activeCampusName = (string) ($this->campusNameById($allCampuses, $scoped['active_campus_id']) ?? '');
+            $matchedName = (string) ($this->campusNameById($allCampuses, $scoped['active_campus_id']) ?? '');
+            if ($matchedName !== '') {
+                $activeCampusName = $matchedName;
+            }
         }
 
         $tab = strtolower(trim((string) ($this->request->getGet('tab') ?? 'all')));

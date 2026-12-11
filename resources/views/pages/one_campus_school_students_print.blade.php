@@ -354,11 +354,7 @@ $showPendaftar = in_array($selectedTab, ['all', 'pendaftar'], true);
                         </tr>
                     </thead>
                     <tbody>
-                        <?php if ($rows === []): ?>
-                            <tr>
-                                <td colspan="7" class="empty-row">Belum ada data pada kategori ini.</td>
-                            </tr>
-                        <?php else: ?>
+                        <?php if ($rows !== []): ?>
                             <?php foreach ($rows as $idx => $st): ?>
                                 <?php
                                 $campusName = trim((string) ($st['campus_name'] ?? ''));
