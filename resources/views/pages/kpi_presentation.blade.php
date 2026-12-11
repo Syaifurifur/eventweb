@@ -364,6 +364,9 @@ function applyHeaderMonthPreset(mode) {
             <span class="kpi-deck-subtitle">&middot; <?= esc($periodLabel) ?> (<?= esc((string) $monthCount) ?> bln)</span>
         </div>
         <div class="kpi-topbar-right">
+            <button type="button" class="kpi-nav-btn kpi-campus-trigger-btn" id="kpiTopbarCampusBtn" onclick="openKpiCampusPicker()" title="Pilih kampus yang ditampilkan di seluruh slide">
+                &#127979; Kampus: <span id="kpiTopbarCampusCount"><?= esc((string) $campusTotalCount) ?>/<?= esc((string) $campusTotalCount) ?></span>
+            </button>
             <button type="button" class="kpi-nav-btn" onclick="goSlide(-1)">&lsaquo; Prev</button>
             <div class="kpi-dots" id="kpiSlideDots">
                 <?php
@@ -412,49 +415,83 @@ function applyHeaderMonthPreset(mode) {
                     <span class="kpi-hero-format">Format Presentasi 16:9 &middot; Klik kartu di bawah untuk lompat ke KPI</span>
                 </div>
 
-                <div class="kpi-hero-main">
-                    <h1>
-                        <span class="hero-line-1">Laporan Capaian KPI</span>
-                        <span class="hero-line-2">5 Strategi &amp; Aktivasi BJS &mdash; <?= esc($activeBrand['short_name'] ?? 'BSI Grup') ?></span>
-                    </h1>
-                    <p>
-                        Evaluasi <strong><?= esc((string) $campusTotalCount) ?> unit kampus</strong> periode <strong><?= esc($fullPeriodRangeLabel) ?></strong>:
-                        <strong>1. OCTE</strong>, <strong>2. OCTH</strong>, <strong>3. OCTS/OCSS</strong> (klaster <?= esc($presentationData['activePmbPeriod'] ?? '-') ?>),
-                        <strong>4. OCFO</strong>, <strong>5. OCFS</strong>, serta <strong>6. Aktivasi BJS</strong>. Setiap slide dilengkapi bagan batang interaktif dengan pilihan rentang bulan &amp; tabel detail.
-                    </p>
-                </div>
+                <div class="kpi-hero-center-body">
+                    <div class="kpi-hero-main">
+                        <h1>
+                            <span class="hero-line-1">Laporan Capaian KPI</span>
+                            <span class="hero-line-2">5 Strategi &amp; Aktivasi BJS &mdash; <?= esc($activeBrand['short_name'] ?? 'BSI Grup') ?></span>
+                        </h1>
+                        <p>
+                            Evaluasi <strong id="heroCampusCountText"><?= esc((string) $campusTotalCount) ?> unit kampus</strong> periode <strong><?= esc($fullPeriodRangeLabel) ?></strong>:
+                            <strong>1. OCTE</strong>, <strong>2. OCTH</strong>, <strong>3. OCTS/OCSS</strong> (klaster <?= esc($presentationData['activePmbPeriod'] ?? '-') ?>),
+                            <strong>4. OCFO</strong>, <strong>5. OCFS</strong>, serta <strong>6. Aktivasi BJS</strong>. Setiap slide dilengkapi bagan batang interaktif dengan pilihan rentang bulan &amp; tabel detail.
+                        </p>
+                    </div>
 
-                <div class="kpi-hero-cards">
-                    <button type="button" class="kpi-glass-card kpi-glass-clickable" onclick="showSlide(2)">
-                        <span class="lbl">1. OCTE (Two Event)</span>
-                        <strong class="val"><?= esc((string) ($totals['octe'] ?? 0)) ?></strong>
-                        <span class="sub c-green">Target <?= esc((string) ($targets['octe'] ?? 2)) ?>/bln &middot; <?= esc((string) $heroMetCount('octe', (int) ($targets['octe'] ?? 2))) ?>/<?= esc((string) $campusTotalCount) ?> capai <?= esc($mLastShort) ?></span>
-                    </button>
-                    <button type="button" class="kpi-glass-card kpi-glass-clickable" onclick="showSlide(3)">
-                        <span class="lbl">2. OCTH (Two Hangout)</span>
-                        <strong class="val"><?= esc((string) ($totals['octh'] ?? 0)) ?></strong>
-                        <span class="sub c-amber">Target <?= esc((string) ($targets['octh'] ?? 2)) ?>/bln &middot; <?= esc((string) $heroMetCount('octh', (int) ($targets['octh'] ?? 2))) ?>/<?= esc((string) $campusTotalCount) ?> capai <?= esc($mLastShort) ?></span>
-                    </button>
-                    <button type="button" class="kpi-glass-card kpi-glass-clickable" onclick="showSlide(4)">
-                        <span class="lbl">3. OCTS / OCSS (Sixty)</span>
-                        <strong class="val"><?= esc((string) ($totals['ocss'] ?? 0)) ?></strong>
-                        <span class="sub c-blue">Target <?= esc((string) ($targets['ocss'] ?? 60)) ?> &middot; <?= esc((string) $heroMetCount('ocss', (int) ($targets['ocss'] ?? 60))) ?>/<?= esc((string) $campusTotalCount) ?> capai &ge;60</span>
-                    </button>
-                    <button type="button" class="kpi-glass-card kpi-glass-clickable" onclick="showSlide(5)">
-                        <span class="lbl">4. OCFO (Five OJT)</span>
-                        <strong class="val"><?= esc((string) ($totals['ocfo'] ?? 0)) ?></strong>
-                        <span class="sub c-muted">Target <?= esc((string) ($targets['ocfo'] ?? 5)) ?>/bln &middot; <?= esc((string) $heroMetCount('ocfo', (int) ($targets['ocfo'] ?? 5))) ?>/<?= esc((string) $campusTotalCount) ?> capai <?= esc($mLastShort) ?></span>
-                    </button>
-                    <button type="button" class="kpi-glass-card kpi-glass-clickable" onclick="showSlide(6)">
-                        <span class="lbl">5. OCFS (Five Spanduk)</span>
-                        <strong class="val"><?= esc((string) ($totals['ocfs'] ?? 0)) ?></strong>
-                        <span class="sub c-red">Target <?= esc((string) ($targets['ocfs'] ?? 5)) ?>/bln &middot; <?= esc((string) $heroMetCount('ocfs', (int) ($targets['ocfs'] ?? 5))) ?>/<?= esc((string) $campusTotalCount) ?> capai <?= esc($mLastShort) ?></span>
-                    </button>
-                    <button type="button" class="kpi-glass-card kpi-glass-clickable" onclick="showSlide(7)">
-                        <span class="lbl">6. Aktivasi BJS</span>
-                        <strong class="val c-green"><?= esc((string) $totalBjsActiveVal) ?></strong>
-                        <span class="sub c-green"><?= esc($bjsHeroPct) ?>% dari <?= esc((string) $totalOcssVal) ?> &middot; <?= esc((string) $totalMouVal) ?> MoU</span>
-                    </button>
+                    <div class="kpi-hero-campus-bar">
+                        <span class="kpi-hero-campus-summary" id="heroCampusSelectionSummary">
+                            Menampilkan seluruh <strong><?= esc((string) $campusTotalCount) ?> unit kampus</strong>
+                        </span>
+                        <div class="kpi-hero-campus-actions">
+                            <button type="button" class="kpi-hero-picker-btn" onclick="openKpiCampusPicker()">
+                                &#127979; Pilih Kampus (<span id="heroCampusBtnCount"><?= esc((string) $campusTotalCount) ?>/<?= esc((string) $campusTotalCount) ?></span>)
+                            </button>
+                            <button type="button" class="kpi-hero-reset-btn" id="heroCampusResetAllBtn" onclick="selectAllKpiCampuses()" style="display: none;">
+                                &#10003; Pilih Semua
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="kpi-hero-cards">
+                        <button type="button" class="kpi-glass-card kpi-glass-clickable" onclick="showSlide(2)">
+                            <div class="kpi-card-top-row">
+                                <span class="lbl">1. OCTE (Two Event)</span>
+                                <span class="kpi-card-go">Lihat &rarr;</span>
+                            </div>
+                            <strong class="val" id="heroVal_octe"><?= esc((string) ($totals['octe'] ?? 0)) ?></strong>
+                            <span class="sub c-green" id="heroSub_octe">Target <?= esc((string) ($targets['octe'] ?? 2)) ?>/bln &middot; <?= esc((string) $heroMetCount('octe', (int) ($targets['octe'] ?? 2))) ?>/<?= esc((string) $campusTotalCount) ?> capai <?= esc($mLastShort) ?></span>
+                        </button>
+                        <button type="button" class="kpi-glass-card kpi-glass-clickable" onclick="showSlide(3)">
+                            <div class="kpi-card-top-row">
+                                <span class="lbl">2. OCTH (Two Hangout)</span>
+                                <span class="kpi-card-go">Lihat &rarr;</span>
+                            </div>
+                            <strong class="val" id="heroVal_octh"><?= esc((string) ($totals['octh'] ?? 0)) ?></strong>
+                            <span class="sub c-amber" id="heroSub_octh">Target <?= esc((string) ($targets['octh'] ?? 2)) ?>/bln &middot; <?= esc((string) $heroMetCount('octh', (int) ($targets['octh'] ?? 2))) ?>/<?= esc((string) $campusTotalCount) ?> capai <?= esc($mLastShort) ?></span>
+                        </button>
+                        <button type="button" class="kpi-glass-card kpi-glass-clickable" onclick="showSlide(4)">
+                            <div class="kpi-card-top-row">
+                                <span class="lbl">3. OCTS / OCSS (Sixty)</span>
+                                <span class="kpi-card-go">Lihat &rarr;</span>
+                            </div>
+                            <strong class="val" id="heroVal_ocss"><?= esc((string) ($totals['ocss'] ?? 0)) ?></strong>
+                            <span class="sub c-blue" id="heroSub_ocss">Target <?= esc((string) ($targets['ocss'] ?? 60)) ?> &middot; <?= esc((string) $heroMetCount('ocss', (int) ($targets['ocss'] ?? 60))) ?>/<?= esc((string) $campusTotalCount) ?> capai &ge;60</span>
+                        </button>
+                        <button type="button" class="kpi-glass-card kpi-glass-clickable" onclick="showSlide(5)">
+                            <div class="kpi-card-top-row">
+                                <span class="lbl">4. OCFO (Five OJT)</span>
+                                <span class="kpi-card-go">Lihat &rarr;</span>
+                            </div>
+                            <strong class="val" id="heroVal_ocfo"><?= esc((string) ($totals['ocfo'] ?? 0)) ?></strong>
+                            <span class="sub c-muted" id="heroSub_ocfo">Target <?= esc((string) ($targets['ocfo'] ?? 5)) ?>/bln &middot; <?= esc((string) $heroMetCount('ocfo', (int) ($targets['ocfo'] ?? 5))) ?>/<?= esc((string) $campusTotalCount) ?> capai <?= esc($mLastShort) ?></span>
+                        </button>
+                        <button type="button" class="kpi-glass-card kpi-glass-clickable" onclick="showSlide(6)">
+                            <div class="kpi-card-top-row">
+                                <span class="lbl">5. OCFS (Five Spanduk)</span>
+                                <span class="kpi-card-go">Lihat &rarr;</span>
+                            </div>
+                            <strong class="val" id="heroVal_ocfs"><?= esc((string) ($totals['ocfs'] ?? 0)) ?></strong>
+                            <span class="sub c-red" id="heroSub_ocfs">Target <?= esc((string) ($targets['ocfs'] ?? 5)) ?>/bln &middot; <?= esc((string) $heroMetCount('ocfs', (int) ($targets['ocfs'] ?? 5))) ?>/<?= esc((string) $campusTotalCount) ?> capai <?= esc($mLastShort) ?></span>
+                        </button>
+                        <button type="button" class="kpi-glass-card kpi-glass-clickable" onclick="showSlide(7)">
+                            <div class="kpi-card-top-row">
+                                <span class="lbl">6. Aktivasi BJS</span>
+                                <span class="kpi-card-go">Lihat &rarr;</span>
+                            </div>
+                            <strong class="val c-green" id="heroVal_bjs"><?= esc((string) $totalBjsActiveVal) ?></strong>
+                            <span class="sub c-green" id="heroSub_bjs"><?= esc($bjsHeroPct) ?>% dari <?= esc((string) $totalOcssVal) ?> &middot; <?= esc((string) $totalMouVal) ?> MoU</span>
+                        </button>
+                    </div>
                 </div>
             </section>
 
@@ -618,6 +655,50 @@ function applyHeaderMonthPreset(mode) {
 
         </div>
     </div>
+
+    <!-- Modal Pemilih Kampus (bekerja baik di mode normal maupun Fullscreen F) -->
+    <div id="kpiCampusPickerOverlay" class="kpi-picker-overlay" style="display: none;" onclick="if (event.target === this) closeKpiCampusPicker()">
+        <div class="kpi-picker-dialog" role="dialog" aria-modal="true" aria-labelledby="kpiPickerTitle">
+            <div class="kpi-picker-head">
+                <div>
+                    <h3 id="kpiPickerTitle" style="margin: 0; font-size: 1rem; font-weight: 800; color: #0F172A;">Pilih Kampus yang Ditampilkan</h3>
+                    <div style="font-size: 0.78rem; color: #64748B; margin-top: 2px;">
+                        Pilih satu, beberapa, atau seluruh kampus untuk diperbarui langsung pada Cover, Grafik, Tabel Data, dan PPTX.
+                    </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <span id="kpiPickerSelectedBadge" class="kpi-badge-soft badge-blue"><?= esc((string) $campusTotalCount) ?> / <?= esc((string) $campusTotalCount) ?> dipilih</span>
+                    <button type="button" class="kpi-picker-close" onclick="closeKpiCampusPicker()" aria-label="Tutup">&times;</button>
+                </div>
+            </div>
+
+            <div class="kpi-picker-toolbar">
+                <input type="text"
+                       id="kpiPickerSearchInput"
+                       class="kpi-picker-search"
+                       placeholder="Cari nama kampus..."
+                       oninput="renderKpiCampusPickerList()">
+                <div class="kpi-picker-quick-actions">
+                    <button type="button" class="kpi-picker-action-btn is-primary" onclick="pickerSelectAll()">&#10003; Pilih Semua</button>
+                    <button type="button" class="kpi-picker-action-btn" onclick="pickerClearAll()">&#10005; Kosongkan</button>
+                    <div id="kpiPickerGroupPills" style="display: inline-flex; gap: 5px; flex-wrap: wrap;"></div>
+                </div>
+            </div>
+
+            <div id="kpiPickerGrid" class="kpi-picker-grid"></div>
+
+            <div class="kpi-picker-foot">
+                <span id="kpiPickerWarning" style="font-size: 0.78rem; font-weight: 700; color: #DC2626; display: none;">
+                    Pilih minimal 1 kampus sebelum menerapkan.
+                </span>
+                <div style="display: flex; align-items: center; gap: 8px; margin-left: auto; flex-wrap: wrap;">
+                    <button type="button" class="kpi-picker-action-btn" onclick="selectAllKpiCampuses(true)">Pilih Semua &amp; Tutup</button>
+                    <button type="button" class="kpi-picker-action-btn" onclick="closeKpiCampusPicker()">Batal</button>
+                    <button type="button" class="kpi-picker-apply-btn" id="kpiPickerApplyBtn" onclick="applyKpiCampusPicker()">Terapkan Pilihan</button>
+                </div>
+            </div>
+        </div>
+    </div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
@@ -645,8 +726,52 @@ if (activeMonthIndices.length === 0) activeMonthIndices = [0];
 // Per-slide interactive UI states
 const slideViewMode = { octe: 'chart', octh: 'chart', ocss: 'chart', ocfo: 'chart', ocfs: 'chart', bjs: 'chart' };
 const slideCampusFilter = { octe: 'all', octh: 'all', ocss: 'all', ocfo: 'all', ocfs: 'all', bjs: 'all' };
+const slideTableSort = {
+    octe: { col: 'name', dir: 'asc' },
+    octh: { col: 'name', dir: 'asc' },
+    ocss: { col: 'name', dir: 'asc' },
+    ocfo: { col: 'name', dir: 'asc' },
+    ocfs: { col: 'name', dir: 'asc' },
+    bjs: { col: 'name', dir: 'asc' },
+};
+let selectedCampusIds = new Set((KPI_DATA.campuses || []).map(c => Number(c.id)));
+let pickerDraftIds = new Set(selectedCampusIds);
 let ocssSeriesMode = 'comparison'; // 'comparison' | 'monthly'
 let bjsSeriesMode = 'pipeline';    // 'pipeline' | 'monthly'
+
+function getAllCampuses() {
+    return KPI_DATA.campuses || [];
+}
+
+function getSelectedCampuses() {
+    const all = getAllCampuses();
+    const chosen = all.filter(c => selectedCampusIds.has(Number(c.id)));
+    return chosen.length > 0 ? chosen : all;
+}
+
+function computeSelectedTotals(campuses, idxs) {
+    const out = {
+        octe: 0, octh: 0, ocss: 0, mou_uploaded: 0, no_mou: 0,
+        ocfo: 0, ocfs: 0, bjs_active: 0, bjs_revised: 0,
+        bjs_revision: 0, bjs_waiting: 0, bjs_pending: 0, pmb_total: 0,
+    };
+    campuses.forEach(c => {
+        out.octe += sumCampusOverIndices(c, 'octe', idxs);
+        out.octh += sumCampusOverIndices(c, 'octh', idxs);
+        out.ocfo += sumCampusOverIndices(c, 'ocfo', idxs);
+        out.ocfs += sumCampusOverIndices(c, 'ocfs', idxs);
+        out.ocss += Number(c.ocss_total || 0);
+        out.mou_uploaded += Number(c.mou_uploaded || 0);
+        out.no_mou += Number(c.no_mou || 0);
+        out.bjs_active += Number(c.bjs_active || 0);
+        out.bjs_revised += Number(c.bjs_revised || 0);
+        out.bjs_revision += Number(c.bjs_revision || 0);
+        out.bjs_waiting += Number(c.bjs_waiting || 0);
+        out.bjs_pending += Number(c.bjs_pending || 0);
+        out.pmb_total += Number(c.pmb_total || 0);
+    });
+    return out;
+}
 
 // Chart.js inline plugin: draws direct integer values above every bar + dashed crimson target line
 const kpiEditorialChartPlugin = {
@@ -923,6 +1048,11 @@ function toggleKpiFullscreen() {
 }
 
 document.addEventListener('keydown', (e) => {
+    const overlay = document.getElementById('kpiCampusPickerOverlay');
+    if (overlay && overlay.style.display !== 'none') {
+        if (e.key === 'Escape') closeKpiCampusPicker();
+        return;
+    }
     const tag = (e.target?.tagName || '').toLowerCase();
     if (['input', 'textarea', 'select'].includes(tag)) return;
     if (e.key === 'ArrowRight') goSlide(1);
@@ -1101,7 +1231,215 @@ function setBjsSeriesMode(mode) {
     renderKpiSlideData('bjs');
 }
 
+function openKpiCampusPicker() {
+    const overlay = document.getElementById('kpiCampusPickerOverlay');
+    if (!overlay) return;
+    pickerDraftIds = new Set(getSelectedCampuses().map(c => Number(c.id)));
+    const searchEl = document.getElementById('kpiPickerSearchInput');
+    if (searchEl) searchEl.value = '';
+    renderKpiCampusPickerGroups();
+    renderKpiCampusPickerList();
+    overlay.style.display = 'flex';
+    setTimeout(() => searchEl?.focus(), 40);
+}
+
+function closeKpiCampusPicker() {
+    const overlay = document.getElementById('kpiCampusPickerOverlay');
+    if (overlay) overlay.style.display = 'none';
+}
+
+function renderKpiCampusPickerGroups() {
+    const wrap = document.getElementById('kpiPickerGroupPills');
+    if (!wrap) return;
+    const all = getAllCampuses();
+    const groups = [
+        { key: 'UBSI', label: 'UBSI Only', match: n => /^UBSI\b/i.test(n) },
+        { key: 'UNM', label: 'Nusa Mandiri', match: n => /^UNM\b|NUSA MANDIRI/i.test(n) },
+        { key: 'CYBER', label: 'Cyber Univ', match: n => /CYBER/i.test(n) },
+    ];
+    const btns = groups
+        .map(g => ({ ...g, cnt: all.filter(c => g.match(String(c.name || ''))).length }))
+        .filter(g => g.cnt > 0 && g.cnt < all.length);
+    wrap.innerHTML = btns.map(g => `
+        <button type="button" class="kpi-picker-action-btn" onclick="pickerSelectByGroup('${g.key}')">${escapeHtml(g.label)} (${g.cnt})</button>
+    `).join('');
+}
+
+function renderKpiCampusPickerList() {
+    const grid = document.getElementById('kpiPickerGrid');
+    if (!grid) return;
+    const query = String(document.getElementById('kpiPickerSearchInput')?.value || '').trim().toLowerCase();
+    const all = [...getAllCampuses()].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    const idxs = getActiveMonthIndices();
+    const filtered = query === ''
+        ? all
+        : all.filter(c => String(c.name || '').toLowerCase().includes(query));
+
+    if (filtered.length === 0) {
+        grid.innerHTML = '<div style="grid-column: 1 / -1; text-align:center; padding:24px; color:#64748B;">Tidak ada kampus yang cocok dengan pencarian.</div>';
+        updatePickerBadges();
+        return;
+    }
+
+    grid.innerHTML = filtered.map(c => {
+        const cid = Number(c.id);
+        const checked = pickerDraftIds.has(cid);
+        const octeTot = sumCampusOverIndices(c, 'octe', idxs);
+        const ocssTot = Number(c.ocss_total || 0);
+        const bjsAct = Number(c.bjs_active || 0);
+        return `
+            <label class="kpi-picker-item ${checked ? 'is-checked' : ''}">
+                <input type="checkbox" ${checked ? 'checked' : ''} onchange="togglePickerCampus(${cid}, this.checked)">
+                <div style="min-width: 0; flex: 1;">
+                    <div class="kpi-picker-name">${escapeHtml(c.name)}</div>
+                    <div class="kpi-picker-meta">OCTE: ${formatInt(octeTot)} &middot; OCTS: ${formatInt(ocssTot)} &middot; BJS: ${formatInt(bjsAct)}</div>
+                </div>
+            </label>
+        `;
+    }).join('');
+    updatePickerBadges();
+}
+
+function togglePickerCampus(cid, checked) {
+    if (checked) pickerDraftIds.add(Number(cid));
+    else pickerDraftIds.delete(Number(cid));
+    const checkboxes = document.querySelectorAll('#kpiPickerGrid .kpi-picker-item input[type="checkbox"]');
+    checkboxes.forEach(cb => {
+        cb.closest('.kpi-picker-item')?.classList.toggle('is-checked', cb.checked);
+    });
+    updatePickerBadges();
+}
+
+function pickerSelectAll() {
+    pickerDraftIds = new Set(getAllCampuses().map(c => Number(c.id)));
+    renderKpiCampusPickerList();
+}
+
+function pickerClearAll() {
+    pickerDraftIds = new Set();
+    renderKpiCampusPickerList();
+}
+
+function pickerSelectByGroup(groupKey) {
+    const all = getAllCampuses();
+    pickerDraftIds = new Set(
+        all.filter(c => {
+            const n = String(c.name || '');
+            if (groupKey === 'UBSI') return /^UBSI\b/i.test(n);
+            if (groupKey === 'UNM') return /^UNM\b|NUSA MANDIRI/i.test(n);
+            if (groupKey === 'CYBER') return /CYBER/i.test(n);
+            return true;
+        }).map(c => Number(c.id))
+    );
+    renderKpiCampusPickerList();
+}
+
+function updatePickerBadges() {
+    const total = getAllCampuses().length;
+    const count = pickerDraftIds.size;
+    const badgeEl = document.getElementById('kpiPickerSelectedBadge');
+    const warnEl = document.getElementById('kpiPickerWarning');
+    const applyBtn = document.getElementById('kpiPickerApplyBtn');
+    if (badgeEl) badgeEl.textContent = `${count} / ${total} dipilih`;
+    if (warnEl) warnEl.style.display = count === 0 ? 'inline' : 'none';
+    if (applyBtn) applyBtn.disabled = count === 0;
+}
+
+function applyKpiCampusPicker() {
+    if (pickerDraftIds.size === 0) {
+        updatePickerBadges();
+        return;
+    }
+    selectedCampusIds = new Set(pickerDraftIds);
+    closeKpiCampusPicker();
+    refreshAllRangeDependentViews();
+}
+
+function selectAllKpiCampuses(closeModal = false) {
+    selectedCampusIds = new Set(getAllCampuses().map(c => Number(c.id)));
+    pickerDraftIds = new Set(selectedCampusIds);
+    if (closeModal) closeKpiCampusPicker();
+    refreshAllRangeDependentViews();
+}
+
+function syncCampusDropdowns() {
+    const selected = [...getSelectedCampuses()].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+    const s8 = document.getElementById('slide8CampusSelect');
+    if (s8) {
+        const prev = s8.value;
+        s8.innerHTML = selected.map((c, idx) => `<option value="${Number(c.id)}">${idx + 1}. ${escapeHtml(c.name)}</option>`).join('');
+        if (selected.some(c => String(c.id) === String(prev))) s8.value = prev;
+    }
+    const s9 = document.getElementById('slide9CampusSelect');
+    if (s9) {
+        const prev = s9.value || 'all';
+        s9.innerHTML = '<option value="all">Semua Kampus Terpilih (' + selected.length + ' Unit)</option>' +
+            selected.map((c, idx) => `<option value="${Number(c.id)}">${idx + 1}. ${escapeHtml(c.name)}</option>`).join('');
+        s9.value = (prev === 'all' || selected.some(c => String(c.id) === String(prev))) ? prev : 'all';
+    }
+}
+
+function renderSlide1Hero() {
+    const allCount = getAllCampuses().length;
+    const selected = getSelectedCampuses();
+    const selCount = selected.length;
+    const isFiltered = selCount < allCount;
+    const activeMonths = getActiveMonths();
+    const idxs = activeMonths.map(m => m.idx);
+    const lastM = activeMonths[activeMonths.length - 1] || { idx: 0, short: 'Bln Akhir' };
+    const targets = KPI_DATA.targets || { octe: 2, octh: 2, ocss: 60, ocfo: 5, ocfs: 5 };
+    const totals = computeSelectedTotals(selected, idxs);
+
+    const met = (k, tgt) => selected.filter(c => (k === 'ocss' ? Number(c.ocss_total || 0) : Number((c[k] || [])[lastM.idx] || 0)) >= Number(tgt)).length;
+
+    const setEl = (id, html, isText = true) => {
+        const el = document.getElementById(id);
+        if (el) {
+            if (isText) el.textContent = html;
+            else el.innerHTML = html;
+        }
+    };
+
+    setEl('heroVal_octe', formatInt(totals.octe));
+    setEl('heroSub_octe', `Target ${targets.octe}/bln · ${met('octe', targets.octe)}/${selCount} capai ${lastM.short}`);
+    setEl('heroVal_octh', formatInt(totals.octh));
+    setEl('heroSub_octh', `Target ${targets.octh}/bln · ${met('octh', targets.octh)}/${selCount} capai ${lastM.short}`);
+    setEl('heroVal_ocss', formatInt(totals.ocss));
+    setEl('heroSub_ocss', `Target ${targets.ocss} · ${met('ocss', targets.ocss)}/${selCount} capai ≥60`);
+    setEl('heroVal_ocfo', formatInt(totals.ocfo));
+    setEl('heroSub_ocfo', `Target ${targets.ocfo}/bln · ${met('ocfo', targets.ocfo)}/${selCount} capai ${lastM.short}`);
+    setEl('heroVal_ocfs', formatInt(totals.ocfs));
+    setEl('heroSub_ocfs', `Target ${targets.ocfs}/bln · ${met('ocfs', targets.ocfs)}/${selCount} capai ${lastM.short}`);
+    setEl('heroVal_bjs', formatInt(totals.bjs_active));
+    setEl('heroSub_bjs', `${formatPct(totals.bjs_active, totals.ocss)} dari ${formatInt(totals.ocss)} · ${formatInt(totals.mou_uploaded)} MoU`);
+
+    setEl('heroCampusCountText', `${selCount} unit kampus`);
+    setEl('heroCampusBtnCount', `${selCount}/${allCount}`);
+    setEl('kpiTopbarCampusCount', `${selCount}/${allCount}`);
+    document.getElementById('kpiTopbarCampusBtn')?.classList.toggle('is-filtered', isFiltered);
+
+    const resetBtn = document.getElementById('heroCampusResetAllBtn');
+    if (resetBtn) resetBtn.style.display = isFiltered ? 'inline-flex' : 'none';
+
+    const summaryEl = document.getElementById('heroCampusSelectionSummary');
+    if (summaryEl) {
+        if (!isFiltered) {
+            summaryEl.innerHTML = `Menampilkan seluruh <strong>${allCount} unit kampus</strong>`;
+        } else if (selCount <= 3) {
+            summaryEl.innerHTML = `Filter aktif (<strong>${selCount}/${allCount} kampus</strong>): ${selected.map(c => escapeHtml(shortenCampusName(c.name))).join(', ')}`;
+        } else {
+            summaryEl.innerHTML = `Menampilkan <strong>${selCount} dari ${allCount} kampus</strong> terpilih`;
+        }
+    }
+
+    document.querySelectorAll('[data-kpi-filter-key][data-filter="all"]').forEach(btn => {
+        btn.textContent = `Semua (${selCount})`;
+    });
+}
+
 function refreshAllRangeDependentViews() {
+    renderSlide1Hero();
+    syncCampusDropdowns();
     SLIDE_KEYS.forEach(key => renderKpiSlideData(key));
     renderSlide8();
     renderSlide9();
@@ -1122,7 +1460,7 @@ function getFilteredSortedCampusesForChart(key) {
     const targets = KPI_DATA.targets || { octe: 2, octh: 2, ocss: 60, ocfo: 5, ocfs: 5 };
     const filter = slideCampusFilter[key] || 'all';
 
-    let list = [...(KPI_DATA.campuses || [])];
+    let list = [...getSelectedCampuses()];
     list.sort((a, b) => {
         let sa = 0, sb = 0;
         if (key === 'ocss') {
@@ -1168,15 +1506,100 @@ function renderKpiSlideData(key) {
     }
 }
 
+function toggleKpiTableSort(key, col) {
+    const cur = slideTableSort[key] || { col: 'name', dir: 'asc' };
+    if (cur.col === col) {
+        cur.dir = cur.dir === 'asc' ? 'desc' : 'asc';
+    } else {
+        cur.col = col;
+        cur.dir = col === 'name' ? 'asc' : 'desc';
+    }
+    slideTableSort[key] = cur;
+    renderKpiInsightAndTable(key);
+}
+
+function sortIndicatorHtml(key, col) {
+    const cur = slideTableSort[key] || { col: 'name', dir: 'asc' };
+    if (cur.col === col) {
+        return `<span class="kpi-sort-icon is-active">${cur.dir === 'asc' ? '&#9650;' : '&#9660;'}</span>`;
+    }
+    return '<span class="kpi-sort-icon">&#8645;</span>';
+}
+
+function bjsStatusRank(c) {
+    const totM = Number(c.ocss_total || 0);
+    const rev = Number(c.bjs_revision || 0);
+    const pend = Number(c.bjs_waiting || 0) + Number(c.bjs_revised || 0);
+    const bjsAll = Number(c.bjs_active || 0);
+    if (bjsAll > 0 && rev === 0) return 4000 + (totM > 0 ? (bjsAll / totM) : 0);
+    if (bjsAll > 0 && rev > 0) return 3000 + bjsAll;
+    if (pend > 0) return 2000 + pend;
+    if (rev > 0) return 1000 + rev;
+    return 0;
+}
+
+function sortCampusesForTable(key, campuses, activeMonths, targets) {
+    const sortState = slideTableSort[key] || { col: 'name', dir: 'asc' };
+    const col = sortState.col || 'name';
+    const mul = sortState.dir === 'desc' ? -1 : 1;
+    const idxs = activeMonths.map(m => m.idx);
+    const lastM = activeMonths[activeMonths.length - 1] || { idx: 0 };
+
+    return [...campuses].sort((a, b) => {
+        let cmp = 0;
+        if (col === 'name') {
+            cmp = String(a.name || '').localeCompare(String(b.name || ''));
+        } else if (col.startsWith('month_')) {
+            const mIdx = Number(col.slice(6));
+            cmp = Number((a[key] || [])[mIdx] || 0) - Number((b[key] || [])[mIdx] || 0);
+        } else if (col === 'range') {
+            const field = key === 'bjs' ? 'bjs_monthly_active' : key;
+            cmp = sumCampusOverIndices(a, field, idxs) - sumCampusOverIndices(b, field, idxs);
+        } else if (col === 'ocss_total') {
+            cmp = Number(a.ocss_total || 0) - Number(b.ocss_total || 0);
+        } else if (col === 'mou_uploaded') {
+            cmp = Number(a.mou_uploaded || 0) - Number(b.mou_uploaded || 0);
+        } else if (col === 'bjs_pending') {
+            cmp = (Number(a.bjs_waiting || 0) + Number(a.bjs_revised || 0)) - (Number(b.bjs_waiting || 0) + Number(b.bjs_revised || 0));
+        } else if (col === 'bjs_revision') {
+            cmp = Number(a.bjs_revision || 0) - Number(b.bjs_revision || 0);
+        } else if (col === 'bjs_active') {
+            cmp = Number(a.bjs_active || 0) - Number(b.bjs_active || 0);
+        } else if (col === 'status') {
+            if (key === 'ocss') {
+                const tgt = Number(targets.ocss || 60);
+                const ra = Number(a.ocss_total || 0) >= tgt ? 1 : 0;
+                const rb = Number(b.ocss_total || 0) >= tgt ? 1 : 0;
+                cmp = ra - rb;
+                if (cmp === 0) cmp = Number(a.ocss_total || 0) - Number(b.ocss_total || 0);
+                if (cmp === 0) cmp = Number(a.bjs_active || 0) - Number(b.bjs_active || 0);
+            } else if (key === 'bjs') {
+                cmp = bjsStatusRank(a) - bjsStatusRank(b);
+                if (cmp === 0) cmp = Number(a.bjs_active || 0) - Number(b.bjs_active || 0);
+                if (cmp === 0) cmp = Number(a.mou_uploaded || 0) - Number(b.mou_uploaded || 0);
+            } else {
+                const tgt = Number(targets[key] || 2);
+                const va = Number((a[key] || [])[lastM.idx] || 0);
+                const vb = Number((b[key] || [])[lastM.idx] || 0);
+                cmp = (va >= tgt ? 1 : 0) - (vb >= tgt ? 1 : 0);
+                if (cmp === 0) cmp = va - vb;
+                if (cmp === 0) cmp = sumCampusOverIndices(a, key, idxs) - sumCampusOverIndices(b, key, idxs);
+            }
+        }
+        if (cmp !== 0) return cmp * mul;
+        return String(a.name || '').localeCompare(String(b.name || ''));
+    });
+}
+
 function renderKpiInsightAndTable(key) {
-    const campuses = [...(KPI_DATA.campuses || [])].sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
-    const unitCount = campuses.length;
     const activeMonths = getActiveMonths();
     const idxs = activeMonths.map(m => m.idx);
-    const lastM = activeMonths[activeMonths.length - 1] || { short: 'Bln Akhir', label: 'Bln Akhir' };
+    const lastM = activeMonths[activeMonths.length - 1] || { idx: 0, short: 'Bln Akhir', label: 'Bln Akhir' };
     const rangeLabel = getActiveRangeLabel();
     const targets = KPI_DATA.targets || { octe: 2, octh: 2, ocss: 60, ocfo: 5, ocfs: 5 };
-    const totals = KPI_DATA.totals || {};
+    const campuses = sortCampusesForTable(key, getSelectedCampuses(), activeMonths, targets);
+    const unitCount = campuses.length;
+    const totals = computeSelectedTotals(campuses, idxs);
 
     const insightEl = document.getElementById('slideInsight_' + key);
     const thead = document.getElementById('tableHead_' + key);
@@ -1198,12 +1621,12 @@ function renderKpiInsightAndTable(key) {
         thead.innerHTML = `
             <tr>
                 <th>No</th>
-                <th style="text-align:left;">Nama Kampus</th>
-                ${activeMonths.map(m => `<th>Input ${escapeHtml(m.short)}</th>`).join('')}
-                <th>Input Rentang</th>
-                <th>Total Mitra</th>
-                <th>Verif. BJS</th>
-                <th>Status Target</th>
+                <th class="kpi-th-sort" style="text-align:left;" onclick="toggleKpiTableSort('ocss', 'name')" title="Urutkan berdasarkan Nama Kampus">Nama Kampus ${sortIndicatorHtml('ocss', 'name')}</th>
+                ${activeMonths.map(m => `<th class="kpi-th-sort" onclick="toggleKpiTableSort('ocss', 'month_${m.idx}')" title="Urutkan bulan ini">Input ${escapeHtml(m.short)} ${sortIndicatorHtml('ocss', 'month_' + m.idx)}</th>`).join('')}
+                <th class="kpi-th-sort" onclick="toggleKpiTableSort('ocss', 'range')" title="Urutkan Input Rentang">Input Rentang ${sortIndicatorHtml('ocss', 'range')}</th>
+                <th class="kpi-th-sort" onclick="toggleKpiTableSort('ocss', 'ocss_total')" title="Urutkan Total Mitra">Total Mitra ${sortIndicatorHtml('ocss', 'ocss_total')}</th>
+                <th class="kpi-th-sort" onclick="toggleKpiTableSort('ocss', 'bjs_active')" title="Urutkan BJS Aktif">Verif. BJS ${sortIndicatorHtml('ocss', 'bjs_active')}</th>
+                <th class="kpi-th-sort" onclick="toggleKpiTableSort('ocss', 'status')" title="Urutkan berdasarkan Status Target">Status Target ${sortIndicatorHtml('ocss', 'status')}</th>
             </tr>
         `;
 
@@ -1255,14 +1678,14 @@ function renderKpiInsightAndTable(key) {
         thead.innerHTML = `
             <tr>
                 <th>No</th>
-                <th style="text-align:left;">Nama Kampus</th>
-                <th>Total Mitra</th>
-                <th>MoU Terupload</th>
-                <th>Menunggu / Direvisi</th>
-                <th>Perlu Revisi</th>
-                <th>BJS Aktif (${escapeHtml(rangeLabel)})</th>
-                <th>Total BJS Aktif</th>
-                <th>Status Aktivasi</th>
+                <th class="kpi-th-sort" style="text-align:left;" onclick="toggleKpiTableSort('bjs', 'name')" title="Urutkan berdasarkan Nama Kampus">Nama Kampus ${sortIndicatorHtml('bjs', 'name')}</th>
+                <th class="kpi-th-sort" onclick="toggleKpiTableSort('bjs', 'ocss_total')" title="Urutkan Total Mitra">Total Mitra ${sortIndicatorHtml('bjs', 'ocss_total')}</th>
+                <th class="kpi-th-sort" onclick="toggleKpiTableSort('bjs', 'mou_uploaded')" title="Urutkan MoU Terupload">MoU Terupload ${sortIndicatorHtml('bjs', 'mou_uploaded')}</th>
+                <th class="kpi-th-sort" onclick="toggleKpiTableSort('bjs', 'bjs_pending')" title="Urutkan Menunggu/Direvisi">Menunggu / Direvisi ${sortIndicatorHtml('bjs', 'bjs_pending')}</th>
+                <th class="kpi-th-sort" onclick="toggleKpiTableSort('bjs', 'bjs_revision')" title="Urutkan Perlu Revisi">Perlu Revisi ${sortIndicatorHtml('bjs', 'bjs_revision')}</th>
+                <th class="kpi-th-sort" onclick="toggleKpiTableSort('bjs', 'range')" title="Urutkan BJS Aktif rentang">BJS Aktif (${escapeHtml(rangeLabel)}) ${sortIndicatorHtml('bjs', 'range')}</th>
+                <th class="kpi-th-sort" onclick="toggleKpiTableSort('bjs', 'bjs_active')" title="Urutkan Total BJS Aktif">Total BJS Aktif ${sortIndicatorHtml('bjs', 'bjs_active')}</th>
+                <th class="kpi-th-sort" onclick="toggleKpiTableSort('bjs', 'status')" title="Urutkan berdasarkan Status Aktivasi">Status Aktivasi ${sortIndicatorHtml('bjs', 'status')}</th>
             </tr>
         `;
 
@@ -1340,10 +1763,10 @@ function renderKpiInsightAndTable(key) {
     thead.innerHTML = `
         <tr>
             <th>No</th>
-            <th style="text-align:left;">Nama Kampus</th>
-            ${activeMonths.map(m => `<th>${escapeHtml(m.label)}</th>`).join('')}
-            <th>Total (${activeMonths.length} Bln)</th>
-            <th>Status ${escapeHtml(lastM.short)}</th>
+            <th class="kpi-th-sort" style="text-align:left;" onclick="toggleKpiTableSort('${key}', 'name')" title="Urutkan berdasarkan Nama Kampus">Nama Kampus ${sortIndicatorHtml(key, 'name')}</th>
+            ${activeMonths.map(m => `<th class="kpi-th-sort" onclick="toggleKpiTableSort('${key}', 'month_${m.idx}')" title="Urutkan bulan ini">${escapeHtml(m.label)} ${sortIndicatorHtml(key, 'month_' + m.idx)}</th>`).join('')}
+            <th class="kpi-th-sort" onclick="toggleKpiTableSort('${key}', 'range')" title="Urutkan berdasarkan Total rentang">Total (${activeMonths.length} Bln) ${sortIndicatorHtml(key, 'range')}</th>
+            <th class="kpi-th-sort" onclick="toggleKpiTableSort('${key}', 'status')" title="Urutkan berdasarkan Status Tercapai / Belum Tercapai">Status ${escapeHtml(lastM.short)} ${sortIndicatorHtml(key, 'status')}</th>
         </tr>
     `;
 
@@ -1393,7 +1816,9 @@ function renderKpiChart(key) {
     const rangeLabel = getActiveRangeLabel();
     const targets = KPI_DATA.targets || { octe: 2, octh: 2, ocss: 60, ocfo: 5, ocfs: 5 };
     const list = getFilteredSortedCampusesForChart(key);
-    const totalUnits = (KPI_DATA.campuses || []).length;
+    const selectedAll = getSelectedCampuses();
+    const totalUnits = selectedAll.length;
+    const selectedTotals = computeSelectedTotals(selectedAll, idxs);
     const txtColor = chartCommonTextColor();
 
     let datasets = [];
@@ -1435,7 +1860,7 @@ function renderKpiChart(key) {
             ];
             targetVal = tgt;
             targetLbl = 'Target: ' + tgt;
-            if (headlineEl) headlineEl.textContent = `Sebanyak ${formatInt((KPI_DATA.totals || {}).ocss || 0)} sekolah mitra tercatat, ${formatInt((KPI_DATA.totals || {}).bjs_active || 0)} berstatus BJS Aktif`;
+            if (headlineEl) headlineEl.textContent = `Sebanyak ${formatInt(selectedTotals.ocss || 0)} sekolah mitra tercatat, ${formatInt(selectedTotals.bjs_active || 0)} berstatus BJS Aktif`;
             if (captionEl) captionEl.textContent = `Satuan: jumlah sekolah mitra · Garis merah putus-putus menandai target klaster aktif (${tgt}).`;
         }
     } else if (key === 'bjs') {
@@ -1476,8 +1901,7 @@ function renderKpiChart(key) {
                 },
             ];
             if (headlineEl) {
-                const tot = KPI_DATA.totals || {};
-                headlineEl.textContent = `Pipeline Aktivasi BJS: ${formatInt(tot.ocss || 0)} Mitra -> ${formatInt(tot.mou_uploaded || 0)} MoU -> ${formatInt(tot.bjs_active || 0)} BJS Aktif (${formatPct(tot.bjs_active || 0, tot.ocss || 0)})`;
+                headlineEl.textContent = `Pipeline Aktivasi BJS: ${formatInt(selectedTotals.ocss || 0)} Mitra -> ${formatInt(selectedTotals.mou_uploaded || 0)} MoU -> ${formatInt(selectedTotals.bjs_active || 0)} BJS Aktif (${formatPct(selectedTotals.bjs_active || 0, selectedTotals.ocss || 0)})`;
             }
             if (captionEl) captionEl.textContent = `Satuan: jumlah sekolah · Diurutkan dari kampus dengan BJS Aktif terbanyak.`;
         }
@@ -1497,8 +1921,7 @@ function renderKpiChart(key) {
         targetVal = tgt;
         targetLbl = 'Target: ' + tgt;
 
-        const allCampuses = KPI_DATA.campuses || [];
-        const metLatest = allCampuses.filter(c => Number((c[key] || [])[lastM.idx] || 0) >= tgt).length;
+        const metLatest = selectedAll.filter(c => Number((c[key] || [])[lastM.idx] || 0) >= tgt).length;
         const leader = list[0];
         const leaderVal = leader ? sumCampusOverIndices(leader, key, idxs) : 0;
 
@@ -1589,7 +2012,8 @@ function renderKpiChart(key) {
 
 function getSelectedSlide8Campus() {
     const cid = Number(document.getElementById('slide8CampusSelect')?.value || 0);
-    return (KPI_DATA.campuses || []).find(c => Number(c.id) === cid) || (KPI_DATA.campuses || [])[0] || null;
+    const selected = getSelectedCampuses();
+    return selected.find(c => Number(c.id) === cid) || selected[0] || null;
 }
 
 function renderSlide8() {
@@ -1677,9 +2101,10 @@ function renderSlide9() {
     const footerLeft = document.getElementById('slide9FooterLeft');
     if (!pillsEl || !cardsEl) return;
 
-    const campuses = KPI_DATA.campuses || [];
+    const campuses = getSelectedCampuses();
     const targets = KPI_DATA.targets || { octe: 2, octh: 2, ocss: 60, ocfo: 5, ocfs: 5 };
     const activeMonths = getActiveMonths();
+    const idxs = activeMonths.map(m => m.idx);
     const lastM = activeMonths[activeMonths.length - 1] || { idx: 0, short: 'Bln Akhir' };
     const rangeLabel = getActiveRangeLabel();
     if (footerLeft) {
@@ -1687,7 +2112,7 @@ function renderSlide9() {
     }
 
     if (val === 'all') {
-        if (titleEl) titleEl.textContent = `Prioritas Akselerasi KPI & Aktivasi BJS — Semua Kampus (${campuses.length} Unit)`;
+        if (titleEl) titleEl.textContent = `Prioritas Akselerasi KPI & Aktivasi BJS — Kampus Terpilih (${campuses.length} Unit)`;
         const totalUnits = campuses.length || 1;
         const metCounts = {
             octe: campuses.filter(c => Number((c.octe || [])[lastM.idx] || 0) >= targets.octe).length,
@@ -1700,7 +2125,7 @@ function renderSlide9() {
         const zeroCampuses = campuses.filter(c =>
             (Number((c.octe || [])[lastM.idx] || 0) + Number((c.octh || [])[lastM.idx] || 0) + Number((c.ocfs || [])[lastM.idx] || 0)) === 0
         ).length;
-        const totals = KPI_DATA.totals || {};
+        const totals = computeSelectedTotals(campuses, idxs);
 
         pillsEl.innerHTML = [
             { lbl: `1. OCTE (${lastM.short}): ${metCounts.octe}/${totalUnits}`, ok: metCounts.octe >= totalUnits / 2 },
@@ -1861,9 +2286,9 @@ async function downloadKpiPptx(btn) {
         const idxs = activeMonths.map(m => m.idx);
         const lastM = activeMonths[activeMonths.length - 1] || { idx: 0, short: 'Bln Akhir', label: 'Bln Akhir' };
         const activeRangeLabel = getActiveRangeLabel();
-        const totals = KPI_DATA.totals || {};
         const targets = KPI_DATA.targets || { octe: 2, octh: 2, ocss: 60, ocfo: 5, ocfs: 5 };
-        const campuses = [...(KPI_DATA.campuses || [])];
+        const campuses = [...getSelectedCampuses()];
+        const totals = computeSelectedTotals(campuses, idxs);
         const pptColors = activeMonths.map(m => pptHex(EDITORIAL_PALETTE[m.idx % EDITORIAL_PALETTE.length]));
 
         const addHeader = (slide, eyebrow, titleText, rightText) => {
@@ -1883,48 +2308,54 @@ async function downloadKpiPptx(btn) {
             }
         };
 
-        // 1. SLIDE COVER & 6 SCORECARD CARDS
+        // 1. SLIDE COVER & 6 SCORECARD CARDS (CENTERED 3x2 GRID)
         const s1 = pptx.addSlide();
         s1.background = { color: heroBg };
         if (isHeroLight) {
             s1.addShape(pptx.ShapeType.rect, { x: 0, y: 0, w: 13.33, h: 0.1, fill: { color: C_PRIMARY } });
         }
         if (logoInfo) {
-            const lh = 0.62;
-            const lw = Math.min(2.0, lh * (logoInfo.ratio || 1.6));
-            s1.addImage({ data: logoInfo.data, x: 0.65, y: 0.48, w: lw, h: lh });
+            const lh = 0.56;
+            const lw = Math.min(1.9, lh * (logoInfo.ratio || 1.6));
+            s1.addImage({ data: logoInfo.data, x: 0.65, y: 0.36, w: lw, h: lh });
         }
         s1.addText(KPI_DATA.subtitle || 'BSI GRUP · DMER (MARKOM)', {
-            x: logoInfo ? 2.5 : 0.65, y: 0.55, w: 6.5, h: 0.35,
-            fontSize: 11, bold: true, color: isHeroLight ? C_PRIMARY : 'BAE6FD',
+            x: logoInfo ? 2.4 : 0.65, y: 0.42, w: 6.5, h: 0.32,
+            fontSize: 10.5, bold: true, color: isHeroLight ? C_PRIMARY : 'BAE6FD',
         });
-        s1.addText('Laporan Capaian KPI', { x: 0.65, y: 1.65, w: 11.8, h: 0.72, fontSize: 36, bold: true, color: heroText });
-        s1.addText(`5 Strategi & Aktivasi BJS — ${KPI_DATA.institutionShort || 'BSI Grup'}`, { x: 0.65, y: 2.35, w: 11.8, h: 0.72, fontSize: 32, bold: true, color: isHeroLight ? C_PRIMARY : C_ACCENT });
+        s1.addText('Laporan Capaian KPI', { x: 0.9, y: 0.96, w: 11.53, h: 0.68, fontSize: 34, bold: true, color: heroText, align: 'center' });
+        s1.addText(`5 Strategi & Aktivasi BJS — ${KPI_DATA.institutionShort || 'BSI Grup'}`, { x: 0.9, y: 1.64, w: 11.53, h: 0.62, fontSize: 29, bold: true, color: isHeroLight ? C_PRIMARY : C_ACCENT, align: 'center' });
         s1.addText(
             `Evaluasi ${campuses.length} unit kampus periode ${activeRangeLabel}: 1. OCTE, 2. OCTH, 3. OCTS/OCSS (klaster ${KPI_DATA.activePmbPeriod || '-'}), 4. OCFO, 5. OCFS, dan 6. Aktivasi BJS.`,
-            { x: 0.65, y: 3.25, w: 11.2, h: 0.85, fontSize: 14.5, color: heroSub }
+            { x: 1.25, y: 2.34, w: 10.83, h: 0.65, fontSize: 13.5, color: heroSub, align: 'center' }
         );
 
-        const sumRangeAll = (k) => campuses.reduce((acc, c) => acc + sumCampusOverIndices(c, k, idxs), 0);
         const heroCards = [
-            { lbl: '1. OCTE', val: String(sumRangeAll('octe')), sub: `Target ${targets.octe}/bln`, col: C_GREEN },
-            { lbl: '2. OCTH', val: String(sumRangeAll('octh')), sub: `Target ${targets.octh}/bln`, col: C_ACCENT },
-            { lbl: '3. OCTS/OCSS', val: String(totals.ocss || 0), sub: `Target ${targets.ocss}`, col: C_PRIMARY },
-            { lbl: '4. OCFO', val: String(sumRangeAll('ocfo')), sub: `Target ${targets.ocfo}/bln`, col: heroSub },
-            { lbl: '5. OCFS', val: String(sumRangeAll('ocfs')), sub: `Target ${targets.ocfs}/bln`, col: C_RED },
-            { lbl: '6. Aktivasi BJS', val: String(totals.bjs_active || 0), sub: `${formatPct(totals.bjs_active || 0, totals.ocss || 0)} · ${totals.mou_uploaded || 0} MoU`, col: C_GREEN },
+            { lbl: '1. OCTE (Two Event)', val: formatInt(totals.octe), sub: `Target ${targets.octe}/bln`, col: C_GREEN },
+            { lbl: '2. OCTH (Two Hangout)', val: formatInt(totals.octh), sub: `Target ${targets.octh}/bln`, col: C_ACCENT },
+            { lbl: '3. OCTS / OCSS (Sixty)', val: formatInt(totals.ocss), sub: `Target ${targets.ocss}/kampus`, col: C_PRIMARY },
+            { lbl: '4. OCFO (Five OJT)', val: formatInt(totals.ocfo), sub: `Target ${targets.ocfo}/bln`, col: heroSub },
+            { lbl: '5. OCFS (Five Spanduk)', val: formatInt(totals.ocfs), sub: `Target ${targets.ocfs}/bln`, col: C_RED },
+            { lbl: '6. Aktivasi BJS', val: formatInt(totals.bjs_active), sub: `${formatPct(totals.bjs_active || 0, totals.ocss || 0)} · ${formatInt(totals.mou_uploaded || 0)} MoU`, col: C_GREEN },
         ];
+        const cardW = 3.82;
+        const cardH = 1.56;
+        const cardGapX = 0.24;
+        const startX = (13.33 - (cardW * 3 + cardGapX * 2)) / 2;
         heroCards.forEach((hc, idx) => {
-            const cx = 0.55 + idx * 2.05;
+            const col = idx % 3;
+            const row = Math.floor(idx / 3);
+            const cx = startX + col * (cardW + cardGapX);
+            const cy = row === 0 ? 3.35 : 5.13;
             s1.addShape(pptx.ShapeType.roundRect, {
-                x: cx, y: 5.0, w: 1.95, h: 1.75,
+                x: cx, y: cy, w: cardW, h: cardH,
                 fill: { color: isHeroLight ? 'F1F5F9' : '1E293B' },
-                line: { color: isHeroLight ? 'CBD5E1' : '334155', pt: 1 },
-                rectRadius: 0.1,
+                line: { color: isHeroLight ? 'CBD5E1' : '334155', pt: 1.2 },
+                rectRadius: 0.12,
             });
-            s1.addText(hc.lbl, { x: cx + 0.12, y: 5.14, w: 1.71, h: 0.28, fontSize: 10, bold: true, color: heroSub });
-            s1.addText(hc.val, { x: cx + 0.12, y: 5.48, w: 1.71, h: 0.65, fontSize: 24, bold: true, color: heroText });
-            s1.addText(hc.sub, { x: cx + 0.12, y: 6.22, w: 1.71, h: 0.35, fontSize: 9.5, bold: true, color: hc.col });
+            s1.addText(hc.lbl, { x: cx + 0.2, y: cy + 0.16, w: cardW - 0.4, h: 0.28, fontSize: 11.5, bold: true, color: heroSub });
+            s1.addText(hc.val, { x: cx + 0.2, y: cy + 0.48, w: cardW - 0.4, h: 0.62, fontSize: 28, bold: true, color: heroText });
+            s1.addText(hc.sub, { x: cx + 0.2, y: cy + 1.14, w: cardW - 0.4, h: 0.3, fontSize: 10.5, bold: true, color: hc.col });
         });
 
         // Helper: Monthly KPI slide (OCTE, OCTH, OCFO, OCFS)
@@ -2168,6 +2599,7 @@ async function downloadKpiPptx(btn) {
     --slide-primary: #1D4ED8;
     --slide-accent: #F59E0B;
     --slide-dark: #0B1120;
+    position: relative;
     font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
     background: var(--slide-dark);
     border-radius: 16px;
@@ -2243,6 +2675,11 @@ async function downloadKpiPptx(btn) {
     cursor: pointer;
 }
 .kpi-nav-btn:hover { background: rgba(255, 255, 255, 0.18); }
+.kpi-campus-trigger-btn.is-filtered {
+    background: color-mix(in srgb, var(--slide-accent) 20%, rgba(255, 255, 255, 0.08));
+    border-color: var(--slide-accent);
+    color: #FDE68A;
+}
 
 .kpi-dots {
     display: inline-flex;
@@ -2369,7 +2806,10 @@ async function downloadKpiPptx(btn) {
 .tpl-midnight-pro .kpi-table td { border-bottom-color: rgba(255,255,255,0.09); color: #E2E8F0; }
 .tpl-midnight-pro .kpi-table tfoot td { background: rgba(15,23,42,0.85); color: #F8FAFC; border-color: rgba(255,255,255,0.3); }
 
-/* Hero Elements */
+/* Hero Elements (Centered Executive Composition) */
+.kpi-slide-hero[data-slide="1"] {
+    padding: 24px 36px;
+}
 .kpi-hero-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .kpi-hero-brand-wrap { display: flex; align-items: center; gap: 12px; }
 .kpi-hero-logo { height: 42px; max-width: 145px; object-fit: contain; background: #FFFFFF; padding: 4px 8px; border-radius: 8px; }
@@ -2386,35 +2826,287 @@ async function downloadKpiPptx(btn) {
     text-transform: uppercase;
 }
 .kpi-hero-format { font-size: 11.5px; color: #94A3B8; }
-.kpi-hero-main { margin: auto 0; max-width: 88%; }
-.kpi-hero-main h1 { margin: 0 0 10px 0; font-size: clamp(24px, 3vw, 42px); line-height: 1.12; font-weight: 800; }
+.kpi-hero-center-body {
+    margin: auto;
+    width: 100%;
+    max-width: 1140px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+}
+.kpi-hero-main {
+    margin: 0 auto;
+    max-width: 880px;
+    text-align: center;
+}
+.kpi-hero-main h1 { margin: 0 0 10px 0; font-size: clamp(26px, 3.1vw, 44px); line-height: 1.12; font-weight: 800; }
 .hero-line-1 { display: block; color: #FFFFFF; }
 .hero-line-2 { display: block; color: var(--slide-accent); }
-.kpi-hero-main p { margin: 0; font-size: clamp(12.5px, 1.08vw, 16px); line-height: 1.55; color: #CBD5E1; }
+.kpi-hero-main p { margin: 0; font-size: clamp(13px, 1.08vw, 15.5px); line-height: 1.55; color: #CBD5E1; }
+
+.kpi-hero-campus-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: center;
+    gap: 10px 14px;
+    padding: 8px 16px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+}
+.kpi-hero-campus-summary {
+    font-size: 12px;
+    color: #E2E8F0;
+}
+.kpi-hero-campus-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+.kpi-hero-picker-btn {
+    background: var(--slide-primary);
+    color: #FFFFFF;
+    border: 1px solid color-mix(in srgb, var(--slide-primary) 70%, #ffffff);
+    border-radius: 999px;
+    padding: 5px 13px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: filter 0.15s ease;
+}
+.kpi-hero-picker-btn:hover { filter: brightness(1.12); }
+.kpi-hero-reset-btn {
+    background: rgba(16, 185, 129, 0.18);
+    color: #6EE7B7;
+    border: 1px solid rgba(16, 185, 129, 0.5);
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+    align-items: center;
+    gap: 4px;
+}
+.kpi-hero-reset-btn:hover { background: rgba(16, 185, 129, 0.3); }
+
+.tpl-modern-light .kpi-hero-campus-bar {
+    background: #FFFFFF;
+    border-color: #CBD5E1;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.05);
+}
+.tpl-modern-light .kpi-hero-campus-summary { color: #334155; }
+.tpl-modern-light .kpi-hero-reset-btn {
+    background: #DCFCE7;
+    color: #047857;
+    border-color: #86EFAC;
+}
 
 .kpi-hero-cards {
     display: grid;
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-    gap: 10px;
-    padding-top: 14px;
-    border-top: 1px solid rgba(255, 255, 255, 0.14);
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 16px;
+    width: 100%;
+    max-width: 1120px;
+    margin: 0 auto;
+    padding-top: 0;
+    border-top: none;
 }
 .kpi-glass-card {
     background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.15);
-    border-radius: 11px;
-    padding: 11px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.16);
+    border-radius: 14px;
+    padding: 18px 22px;
+    min-height: 118px;
     display: flex;
     flex-direction: column;
-    gap: 2px;
+    justify-content: space-between;
+    gap: 6px;
     text-align: left;
     color: inherit;
+    box-shadow: 0 10px 24px rgba(2, 6, 23, 0.22);
+}
+.kpi-card-top-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+.kpi-card-go {
+    font-size: 11px;
+    font-weight: 700;
+    color: #94A3B8;
+    opacity: 0.72;
+    transition: transform 0.15s ease, opacity 0.15s ease;
+}
+.kpi-glass-clickable:hover .kpi-card-go {
+    opacity: 1;
+    color: var(--slide-accent);
+    transform: translateX(2px);
 }
 .kpi-glass-clickable { cursor: pointer; transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease; }
 .kpi-glass-clickable:hover { transform: translateY(-2px); border-color: var(--slide-accent); background: rgba(255, 255, 255, 0.12); }
-.kpi-glass-card .lbl { font-size: 11px; font-weight: 700; color: #94A3B8; }
-.kpi-glass-card .val { font-size: clamp(20px, 2vw, 29px); font-weight: 800; color: #FFFFFF; line-height: 1.15; font-variant-numeric: tabular-nums; }
-.kpi-glass-card .sub { font-size: 10.5px; font-weight: 700; }
+.kpi-glass-card .lbl { font-size: 13px; font-weight: 700; color: #CBD5E1; }
+.kpi-glass-card .val { font-size: clamp(30px, 2.9vw, 42px); font-weight: 800; color: #FFFFFF; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.kpi-glass-card .sub { font-size: 12px; font-weight: 700; }
+
+/* Campus Picker Modal */
+.kpi-picker-overlay {
+    position: absolute;
+    inset: 0;
+    z-index: 40;
+    background: rgba(2, 6, 23, 0.72);
+    backdrop-filter: blur(4px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 18px;
+    border-radius: 14px;
+}
+.kpi-picker-dialog {
+    width: 100%;
+    max-width: 820px;
+    max-height: 88%;
+    background: #FFFFFF;
+    color: #0F172A;
+    border-radius: 14px;
+    border: 1px solid #CBD5E1;
+    box-shadow: 0 24px 55px rgba(2, 6, 23, 0.45);
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+.kpi-picker-head {
+    padding: 14px 18px;
+    border-bottom: 1px solid #E2E8F0;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+}
+.kpi-picker-close {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: 1px solid #CBD5E1;
+    background: #F8FAFC;
+    color: #334155;
+    font-size: 18px;
+    line-height: 1;
+    cursor: pointer;
+}
+.kpi-picker-close:hover { background: #E2E8F0; }
+.kpi-picker-toolbar {
+    padding: 10px 18px;
+    background: #F8FAFC;
+    border-bottom: 1px solid #E2E8F0;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+}
+.kpi-picker-search {
+    flex: 1;
+    min-width: 210px;
+    padding: 7px 11px;
+    border: 1px solid #CBD5E1;
+    border-radius: 8px;
+    font-size: 13px;
+    color: #0F172A;
+    background: #FFFFFF;
+}
+.kpi-picker-quick-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+.kpi-picker-action-btn {
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid #CBD5E1;
+    background: #FFFFFF;
+    color: #334155;
+    font-size: 11.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.kpi-picker-action-btn:hover { background: #F1F5F9; }
+.kpi-picker-action-btn.is-primary {
+    background: #EFF6FF;
+    color: #1D4ED8;
+    border-color: #93C5FD;
+}
+.kpi-picker-grid {
+    flex: 1;
+    min-height: 160px;
+    overflow-y: auto;
+    padding: 12px 18px;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 8px;
+}
+.kpi-picker-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 9px;
+    padding: 8px 10px;
+    border-radius: 9px;
+    border: 1px solid #E2E8F0;
+    background: #FFFFFF;
+    cursor: pointer;
+    transition: border-color 0.14s ease, background 0.14s ease;
+}
+.kpi-picker-item:hover { border-color: #93C5FD; background: #F8FAFC; }
+.kpi-picker-item.is-checked {
+    border-color: #2563EB;
+    background: #EFF6FF;
+}
+.kpi-picker-item input[type="checkbox"] {
+    margin-top: 2px;
+    width: 15px;
+    height: 15px;
+    accent-color: #1D4ED8;
+    cursor: pointer;
+}
+.kpi-picker-name {
+    font-size: 12px;
+    font-weight: 700;
+    color: #0F172A;
+    line-height: 1.3;
+}
+.kpi-picker-meta {
+    font-size: 10.5px;
+    color: #64748B;
+    margin-top: 2px;
+    font-family: 'JetBrains Mono', monospace;
+}
+.kpi-picker-foot {
+    padding: 12px 18px;
+    border-top: 1px solid #E2E8F0;
+    background: #F8FAFC;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.kpi-picker-apply-btn {
+    padding: 7px 16px;
+    border-radius: 8px;
+    border: 1px solid #1D4ED8;
+    background: #1D4ED8;
+    color: #FFFFFF;
+    font-size: 12.5px;
+    font-weight: 700;
+    cursor: pointer;
+}
+.kpi-picker-apply-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
 
 .c-green { color: #10B981; }
 .c-amber { color: var(--slide-accent); }
@@ -2659,6 +3351,10 @@ async function downloadKpiPptx(btn) {
     z-index: 2;
     white-space: nowrap;
 }
+.kpi-th-sort { cursor: pointer; user-select: none; transition: background 0.15s ease; }
+.kpi-th-sort:hover { background: #1E293B; }
+.kpi-sort-icon { display: inline-block; margin-left: 4px; font-size: 10px; opacity: 0.45; }
+.kpi-sort-icon.is-active { opacity: 1; color: #FBBF24; }
 .kpi-table td {
     padding: 6px 10px;
     border-bottom: 1px solid #E5E7EB;
@@ -2723,6 +3419,10 @@ async function downloadKpiPptx(btn) {
     .kpi-stage { aspect-ratio: auto; min-height: 580px; max-height: none; }
     .kpi-hero-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
     .kpi-split-40-60, .kpi-closing-grid { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 580px) {
+    .kpi-hero-cards { grid-template-columns: 1fr; }
 }
 </style>
 <?php endif; ?>
