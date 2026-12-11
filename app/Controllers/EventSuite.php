@@ -5427,6 +5427,8 @@ class EventSuite extends BaseController
             ? $campusScope
             : (($selectedCampusId !== null && $selectedCampusId > 0) ? $selectedCampusId : null);
 
+        $this->reconcileOrphanedOneCampusStudents($selectedPmbPeriod !== 'all' ? $selectedPmbPeriod : null);
+
         $studentCountsMap = $this->oneCampusStudentCountsBySchool(
             array_map(static fn (array $s): int => (int) ($s['id'] ?? 0), $filteredSchoolReports),
             $effectiveStudentCampusFilter
@@ -5435,9 +5437,7 @@ class EventSuite extends BaseController
             $sid = (int) ($schoolRow['id'] ?? 0);
             $sc = $studentCountsMap[$sid] ?? ['pendaftar' => 0, 'daftar_ulang' => 0, 'total' => 0];
             $schoolRow['pendaftar_count'] = (int) ($sc['pendaftar'] ?? 0);
-            $schoolRow['daftar_ulang_count'] = ((int) ($sc['total'] ?? 0)) > 0
-                ? (int) ($sc['daftar_ulang'] ?? 0)
-                : (int) ($schoolRow['pmb_count'] ?? 0);
+            $schoolRow['daftar_ulang_count'] = (int) ($sc['daftar_ulang'] ?? 0);
         }
         unset($schoolRow);
 
@@ -8510,6 +8510,8 @@ class EventSuite extends BaseController
             ? $campusScope
             : (($selectedCampusId !== null && $selectedCampusId > 0) ? $selectedCampusId : null);
 
+        $this->reconcileOrphanedOneCampusStudents($selectedPmbPeriod !== 'all' ? $selectedPmbPeriod : null);
+
         $studentCountsMap = $this->oneCampusStudentCountsBySchool(
             array_map(static fn (array $s): int => (int) ($s['id'] ?? 0), $schoolReports),
             $effectiveStudentCampusFilter
@@ -8560,7 +8562,7 @@ class EventSuite extends BaseController
             $bjsVerifiedAt = $isBjsActive ? (string) (($item['bjs_verified_at'] ?? '') ?: '-') : '-';
             $sc = $studentCountsMap[(int) ($item['id'] ?? 0)] ?? ['pendaftar' => 0, 'daftar_ulang' => 0, 'total' => 0];
             $pendaftarVal = (int) ($sc['pendaftar'] ?? 0);
-            $duVal = ((int) ($sc['total'] ?? 0)) > 0 ? (int) ($sc['daftar_ulang'] ?? 0) : (int) ($item['pmb_count'] ?? 0);
+            $duVal = (int) ($sc['daftar_ulang'] ?? 0);
 
             $rows[] = [
                 (string) ($idx + 1),
@@ -9125,9 +9127,53 @@ class EventSuite extends BaseController
             return redirect()->to(site_url('one-campus/schools'))->with('error', 'Data school tidak ditemukan atau tidak bisa diakses.');
         }
 
+        $migratedCount = 0;
+        $migratedTargetName = '';
+        try {
+            \App\Models\OneCampusPmbStudentModel::ensureRegisteredAtColumnOnce();
+            $attached = \Illuminate\Support\Facades\DB::table('one_campus_pmb_students')
+                ->where('school_report_id', $id)
+                ->get()
+                ->all();
+
+            if ($attached !== []) {
+                $siblings = array_map(
+                    static fn ($r): array => (array) $r,
+                    \Illuminate\Support\Facades\DB::table('one_campus_school_reports')
+                        ->where('pmb_period', (string) ($report['pmb_period'] ?? ''))
+                        ->where('id', '!=', $id)
+                        ->get()
+                        ->all()
+                );
+
+                $sibling = $this->findBestMatchingOneCampusSchool(
+                    $siblings,
+                    (string) ($report['npsn'] ?? ''),
+                    (string) ($report['school_name'] ?? ''),
+                    isset($report['campus_id']) ? (int) $report['campus_id'] : null
+                );
+
+                if ($sibling !== null) {
+                    $migratedCount = $this->reassignOneCampusStudentsToSchool(
+                        $attached,
+                        (int) $sibling['id'],
+                        trim((string) ($report['npsn'] ?? ''))
+                    );
+                    $migratedTargetName = (string) ($sibling['school_name'] ?? '');
+                }
+            }
+        } catch (\Throwable $e) {
+            // Keep deletion working even if schema check fails; orphan reconciler handles cleanup safely.
+        }
+
         $model->delete($id);
 
-        return redirect()->to(site_url('one-campus/schools'))->with('success', 'Laporan One Campus Sixty School berhasil dihapus.');
+        $msg = 'Laporan One Campus Sixty School berhasil dihapus.';
+        if ($migratedTargetName !== '') {
+            $msg .= " {$migratedCount} data mahasiswa dipindahkan ke record {$migratedTargetName} yang masih aktif.";
+        }
+
+        return redirect()->to(site_url('one-campus/schools'))->with('success', $msg);
     }
 
     public function downloadOneCampusSchoolMou(int $id)
@@ -10129,6 +10175,8 @@ class EventSuite extends BaseController
             $schoolModel->update($schId, ['pmb_count' => $totalCount]);
         }
 
+        $this->reconcileOrphanedOneCampusStudents($pmbPeriod);
+
         if ($insertedCount === 0 && $updatedCount === 0 && $skippedNoSchoolCount > 0) {
             return redirect()->to(site_url('one-campus/schools'))
                 ->with('error', "Ditemukan {$skippedNoSchoolCount} baris data mahasiswa di file, tetapi nama Asal Sekolah tidak terdeteksi. Pilih 'Sekolah Target' pada form upload atau pastikan kolom Asal Sekolah terisi.");
@@ -10225,6 +10273,179 @@ class EventSuite extends BaseController
         }
 
         return $best;
+    }
+
+    /**
+     * Re-assign student rows to a target school report while deduplicating against existing students on that target.
+     *
+     * @param  array<int, object>  $studentsToMove
+     */
+    private function reassignOneCampusStudentsToSchool(array $studentsToMove, int $targetSchoolId, ?string $fallbackNpsn = null): int
+    {
+        if ($studentsToMove === [] || $targetSchoolId <= 0) {
+            return 0;
+        }
+
+        $existingOnTarget = \Illuminate\Support\Facades\DB::table('one_campus_pmb_students')
+            ->select('id', 'registration_no', 'student_name', 'pmb_period')
+            ->where('school_report_id', $targetSchoolId)
+            ->get();
+
+        $seenRegNos = [];
+        $seenNamePeriods = [];
+        foreach ($existingOnTarget as $ex) {
+            $reg = strtoupper(trim((string) ($ex->registration_no ?? '')));
+            if ($reg !== '' && $reg !== '-') {
+                $seenRegNos[$reg] = true;
+            }
+            $nameKey = strtolower(trim((string) ($ex->student_name ?? ''))) . '|' . strtolower(trim((string) ($ex->pmb_period ?? '')));
+            if ($nameKey !== '|') {
+                $seenNamePeriods[$nameKey] = true;
+            }
+        }
+
+        $movedCount = 0;
+        $bestNpsn = trim((string) ($fallbackNpsn ?? ''));
+        foreach ($studentsToMove as $st) {
+            $stId = (int) ($st->id ?? 0);
+            if ($stId <= 0) {
+                continue;
+            }
+
+            if ($bestNpsn === '' || $bestNpsn === '-') {
+                $stNpsn = trim((string) ($st->npsn ?? ''));
+                if ($stNpsn !== '' && $stNpsn !== '-') {
+                    $bestNpsn = $stNpsn;
+                }
+            }
+
+            $reg = strtoupper(trim((string) ($st->registration_no ?? '')));
+            $nameKey = strtolower(trim((string) ($st->student_name ?? ''))) . '|' . strtolower(trim((string) ($st->pmb_period ?? '')));
+
+            $isDuplicate = ($reg !== '' && $reg !== '-' && isset($seenRegNos[$reg]))
+                || ($nameKey !== '|' && isset($seenNamePeriods[$nameKey]));
+
+            if ($isDuplicate) {
+                \Illuminate\Support\Facades\DB::table('one_campus_pmb_students')
+                    ->where('id', $stId)
+                    ->delete();
+                continue;
+            }
+
+            \Illuminate\Support\Facades\DB::table('one_campus_pmb_students')
+                ->where('id', $stId)
+                ->update(['school_report_id' => $targetSchoolId]);
+
+            if ($reg !== '' && $reg !== '-') {
+                $seenRegNos[$reg] = true;
+            }
+            if ($nameKey !== '|') {
+                $seenNamePeriods[$nameKey] = true;
+            }
+            $movedCount++;
+        }
+
+        $targetRow = \Illuminate\Support\Facades\DB::table('one_campus_school_reports')
+            ->select('id', 'npsn')
+            ->where('id', $targetSchoolId)
+            ->first();
+
+        if ($targetRow) {
+            $totalCount = \Illuminate\Support\Facades\DB::table('one_campus_pmb_students')
+                ->where('school_report_id', $targetSchoolId)
+                ->count();
+            $updates = ['pmb_count' => $totalCount];
+            $curNpsn = trim((string) ($targetRow->npsn ?? ''));
+            if ($bestNpsn !== '' && $bestNpsn !== '-' && ($curNpsn === '' || $curNpsn === '-')) {
+                $updates['npsn'] = $bestNpsn;
+            }
+            \Illuminate\Support\Facades\DB::table('one_campus_school_reports')
+                ->where('id', $targetSchoolId)
+                ->update($updates);
+        }
+
+        return $movedCount;
+    }
+
+    /**
+     * Automatically reconnect orphaned PMB students whose parent school_report_id was deleted (e.g., duplicate cleanup).
+     */
+    private function reconcileOrphanedOneCampusStudents(?string $preferredClusterPeriod = null): int
+    {
+        try {
+            \App\Models\OneCampusPmbStudentModel::ensureRegisteredAtColumnOnce();
+
+            $orphans = \Illuminate\Support\Facades\DB::table('one_campus_pmb_students as st')
+                ->leftJoin('one_campus_school_reports as sr', 'sr.id', '=', 'st.school_report_id')
+                ->select('st.id', 'st.school_report_id', 'st.school_name', 'st.npsn', 'st.pmb_period', 'st.campus_id', 'st.student_name', 'st.registration_no')
+                ->whereNull('sr.id')
+                ->get();
+
+            if ($orphans->isEmpty()) {
+                return 0;
+            }
+
+            $allSchools = array_map(
+                static fn ($r): array => (array) $r,
+                \Illuminate\Support\Facades\DB::table('one_campus_school_reports')->get()->all()
+            );
+            if ($allSchools === []) {
+                return 0;
+            }
+
+            $schoolsByPeriod = [];
+            foreach ($allSchools as $sch) {
+                $p = trim((string) ($sch['pmb_period'] ?? ''));
+                $schoolsByPeriod[$p][] = $sch;
+            }
+
+            $defaultCluster = \App\Models\SystemSettingModel::getSetting('one_campus_default_pmb_period', 'Agustus 2026 - September 2027');
+            $groupedTargets = [];
+
+            foreach ($orphans as $st) {
+                $stPeriod = trim((string) ($st->pmb_period ?? ''));
+                $pools = [];
+                if ($stPeriod !== '' && preg_match('/202\d\s*[-–]\s*.*202\d/', $stPeriod) && isset($schoolsByPeriod[$stPeriod])) {
+                    $pools[] = $schoolsByPeriod[$stPeriod];
+                }
+                if ($preferredClusterPeriod !== null && trim($preferredClusterPeriod) !== '' && isset($schoolsByPeriod[trim($preferredClusterPeriod)])) {
+                    $pools[] = $schoolsByPeriod[trim($preferredClusterPeriod)];
+                }
+                if ($defaultCluster !== '' && isset($schoolsByPeriod[$defaultCluster])) {
+                    $pools[] = $schoolsByPeriod[$defaultCluster];
+                }
+                $pools[] = $allSchools;
+
+                $targetSchool = null;
+                foreach ($pools as $pool) {
+                    $targetSchool = $this->findBestMatchingOneCampusSchool(
+                        $pool,
+                        (string) ($st->npsn ?? ''),
+                        (string) ($st->school_name ?? ''),
+                        $st->campus_id ? (int) $st->campus_id : null
+                    );
+                    if ($targetSchool !== null) {
+                        break;
+                    }
+                }
+
+                if ($targetSchool !== null) {
+                    $tid = (int) ($targetSchool['id'] ?? 0);
+                    if ($tid > 0) {
+                        $groupedTargets[$tid][] = $st;
+                    }
+                }
+            }
+
+            $relinkedCount = 0;
+            foreach ($groupedTargets as $tid => $studentsToMove) {
+                $relinkedCount += $this->reassignOneCampusStudentsToSchool($studentsToMove, (int) $tid);
+            }
+
+            return $relinkedCount;
+        } catch (\Throwable $e) {
+            return 0;
+        }
     }
 
     /**
@@ -10790,6 +11011,8 @@ class EventSuite extends BaseController
         if (! $school) {
             return $this->response->setJSON(['status' => 'error', 'message' => 'Data sekolah tidak ditemukan.']);
         }
+
+        $this->reconcileOrphanedOneCampusStudents((string) ($school['pmb_period'] ?? '') ?: null);
 
         $requestedCampusId = (int) ($this->request->getGet('campus_id') ?? 0) ?: null;
         $jurusanFilter = trim((string) ($this->request->getGet('jurusan') ?? ''));
