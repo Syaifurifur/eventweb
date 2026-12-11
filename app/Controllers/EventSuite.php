@@ -9946,6 +9946,7 @@ class EventSuite extends BaseController
 
         $insertedCount = 0;
         $updatedCount = 0;
+        $skippedNoSchoolCount = 0;
         $affectedSchoolIds = [];
 
         foreach ($normalizedRows as $item) {
@@ -9963,6 +9964,7 @@ class EventSuite extends BaseController
                 }
             }
             if ($schoolName === '') {
+                $skippedNoSchoolCount++;
                 continue;
             }
 
@@ -10101,6 +10103,11 @@ class EventSuite extends BaseController
         foreach (array_keys($affectedSchoolIds) as $schId) {
             $totalCount = $studentModel->where('school_report_id', $schId)->countAllResults();
             $schoolModel->update($schId, ['pmb_count' => $totalCount]);
+        }
+
+        if ($insertedCount === 0 && $updatedCount === 0 && $skippedNoSchoolCount > 0) {
+            return redirect()->to(site_url('one-campus/schools'))
+                ->with('error', "Ditemukan {$skippedNoSchoolCount} baris data mahasiswa di file, tetapi nama Asal Sekolah tidak terdeteksi. Pilih 'Sekolah Target' pada form upload atau pastikan kolom Asal Sekolah terisi.");
         }
 
         $schoolCount = count($affectedSchoolIds);

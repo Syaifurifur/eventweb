@@ -8,6 +8,7 @@ use RuntimeException;
 class PmbPdfParserService
 {
     private Gemini $gemini;
+    private ?string $lastGeminiError = null;
 
     public function __construct(?Gemini $gemini = null)
     {
@@ -16,12 +17,18 @@ class PmbPdfParserService
 
     /**
      * Extract structured student rows from an uploaded PDF file.
-     * Uses Gemini multimodal PDF extraction when API key is configured, then falls back to pure-PHP PDF stream parsing.
+     * Pipeline:
+     * 1. Gemini multimodal PDF extraction (with model fallback chain)
+     * 2. pdftotext -layout (if installed) -> deterministic table parser
+     * 3. Pure-PHP PDF stream parser (ToUnicode CMap + page-wide X/Y coordinate clustering) -> deterministic table parser
+     * 4. Gemini text-fallback (when text lines exist but layout didn't match deterministic columns)
      *
      * @return array<int, array<string, string>>
      */
     public function extractRowsFromPdf(string $filePath): array
     {
+        $this->lastGeminiError = null;
+
         if (! is_file($filePath)) {
             throw new RuntimeException('File PDF yang diunggah tidak ditemukan.');
         }
@@ -38,18 +45,55 @@ class PmbPdfParserService
                     return $aiRows;
                 }
             } catch (\Throwable $e) {
-                // Fall back to deterministic pure-PHP PDF text extraction
+                $this->lastGeminiError = $e->getMessage();
             }
         }
 
-        $textLines = $this->extractTextLinesFromPdfBytes($bytes);
-        $rows = $this->parseLinesToStudentRows($textLines);
-        if ($rows !== []) {
-            return $rows;
+        $pdftotextLines = $this->extractTextLinesWithPdftotext($filePath);
+        if ($pdftotextLines !== []) {
+            $rows = $this->parseLinesToStudentRows($pdftotextLines);
+            if ($rows !== []) {
+                return $rows;
+            }
+        }
+
+        $phpTextLines = $this->extractTextLinesFromPdfBytes($bytes);
+        if ($phpTextLines !== []) {
+            $rows = $this->parseLinesToStudentRows($phpTextLines);
+            if ($rows !== []) {
+                return $rows;
+            }
+        }
+
+        $bestLines = count($pdftotextLines) >= count($phpTextLines) ? $pdftotextLines : $phpTextLines;
+        if (count($bestLines) >= 3 && trim($this->gemini->apiKey) !== '') {
+            try {
+                $aiTextRows = $this->parseTextLinesWithGemini($bestLines);
+                if (is_array($aiTextRows) && $aiTextRows !== []) {
+                    return $aiTextRows;
+                }
+            } catch (\Throwable $e) {
+                $this->lastGeminiError = $e->getMessage();
+            }
+        }
+
+        $lineCount = count($bestLines);
+        $diagParts = [];
+        if ($lineCount > 0) {
+            $diagParts[] = "Terekstrak {$lineCount} baris teks PDF tetapi format kolom tabel tidak terbaca otomatis.";
+        } else {
+            $diagParts[] = 'Tidak ada baris teks yang dapat diekstrak secara lokal (kemungkinan PDF hasil scan gambar atau font ter-encode khusus).';
+        }
+        if ($this->lastGeminiError !== null && $this->lastGeminiError !== '') {
+            $diagParts[] = 'Gemini API: ' . $this->lastGeminiError . '.';
+        } elseif (trim($this->gemini->apiKey) === '') {
+            $diagParts[] = 'GEMINI_API_KEY belum dikonfigurasi.';
         }
 
         throw new RuntimeException(
-            'Tidak ada baris data mahasiswa yang dapat diekstrak dari file PDF ini. Pastikan PDF berisi tabel teks (bukan hasil scan gambar tanpa GEMINI_API_KEY) atau unggah file Excel (.xlsx/.csv).'
+            'Tidak ada baris data mahasiswa yang dapat diekstrak dari file PDF ini. ' .
+            implode(' ', $diagParts) .
+            ' Pastikan PDF berisi daftar/tabel mahasiswa atau unggah file Excel (.xlsx/.csv).'
         );
     }
 
@@ -61,92 +105,223 @@ class PmbPdfParserService
     private function parseWithGemini(string $pdfBytes): ?array
     {
         if (strlen($pdfBytes) > 15 * 1024 * 1024) {
+            $this->lastGeminiError = 'Ukuran PDF melebihi 15 MB untuk pengiriman multimodal langsung.';
             return null;
         }
 
-        $prompt = <<<'PROMPT'
-Ekstrak seluruh daftar mahasiswa (baik Pendaftar maupun Mahasiswa Baru / Sudah Daftar Ulang) dari dokumen PDF ini menjadi JSON array murni (tanpa markdown).
-Setiap elemen array WAJIB berupa objek dengan key string berikut (isi string kosong "" bila tidak ada di PDF):
-- "student_name": Nama Mahasiswa
-- "school_name": Asal Sekolah (bila tertulis di judul/header atau kolom tabel)
-- "npsn": NPSN sekolah (jika ada)
-- "kontak": Kontak (No HP / WhatsApp / Email gabungan seperti tertulis)
-- "student_phone": Nomor HP/WA (jika terpisah atau diekstrak dari kontak)
-- "student_email": Email (jika terpisah atau diekstrak dari kontak)
-- "pmb_period": Periode / Klaster PMB (misal "Agustus 2026 - September 2027")
+        $prompt = $this->buildGeminiExtractionPrompt() . "\n\nEkstrak data dari dokumen PDF terlampir di seluruh halaman.";
+
+        $parts = [
+            ['text' => $prompt],
+            [
+                'inline_data' => [
+                    'mime_type' => 'application/pdf',
+                    'data' => base64_encode($pdfBytes),
+                ],
+            ],
+        ];
+
+        return $this->callGeminiForStudentRows($parts);
+    }
+
+    /**
+     * Tier 2.5: Fallback to Gemini text extraction when deterministic parser fails on extracted text lines.
+     *
+     * @param  array<int, string>  $textLines
+     * @return array<int, array<string, string>>|null
+     */
+    private function parseTextLinesWithGemini(array $textLines): ?array
+    {
+        $joined = implode("\n", array_slice($textLines, 0, 1200));
+        if (strlen($joined) > 120000) {
+            $joined = substr($joined, 0, 120000);
+        }
+
+        $prompt = $this->buildGeminiExtractionPrompt() . "\n\nBerikut hasil ekstraksi teks dari PDF:\n---\n" . $joined . "\n---";
+
+        return $this->callGeminiForStudentRows([['text' => $prompt]]);
+    }
+
+    private function buildGeminiExtractionPrompt(): string
+    {
+        return <<<'PROMPT'
+Ekstrak seluruh daftar mahasiswa (baik Pendaftar maupun Mahasiswa Baru / Sudah Daftar Ulang) dari seluruh halaman dokumen ini menjadi JSON array murni.
+Aturan penting:
+1. Jika nama asal sekolah atau NPSN tertulis pada judul/header dokumen (bukan sebagai kolom per baris), salin nama sekolah dan NPSN tersebut ke field "school_name" dan "npsn" di SETIAP baris mahasiswa.
+2. Kenali variasi nama kolom PMB Indonesia seperti: No, No. Daftar/NIM/No PMB, Nama / Nama Mahasiswa / Nama Siswa, Asal Sekolah / Sekolah, NPSN, Kontak / HP / WA / Telp / Email, Periode / Gelombang / Klaster, Kampus/Jurusan, Kampus / Kode Kampus / Kode UBSI, Prodi / Jurusan / Program Studi, Tgl.Reg / Tanggal Daftar, Status / Keterangan.
+3. Setiap elemen array WAJIB berupa objek dengan key string berikut (isi "" bila tidak ada):
+- "student_name": Nama Mahasiswa (wajib non-kosong)
+- "school_name": Asal Sekolah
+- "npsn": NPSN sekolah (angka 8 digit jika ada)
+- "kontak": Kontak gabungan seperti tertulis
+- "student_phone": Nomor HP/WA
+- "student_email": Email
+- "pmb_period": Periode / Klaster / Gelombang PMB (misal "Agustus 2026 - September 2027")
 - "kampus_jurusan": Gabungan kolom Kampus/Jurusan bila satu kolom (contoh "UBSI KAMPUS MARGONDA / Sistem Informasi (S1)")
 - "campus": Nama/kode kampus bila terpisah
 - "kode_ubsi": Kode UBSI bila ada (misal "01", "02")
 - "campus_code": Kode Kampus bila ada (misal "D2", "A1")
 - "study_program": Program Studi / Jurusan bila terpisah
-- "registration_no": Nomor Pendaftaran (jika ada)
-- "registered_at": Tanggal Registrasi format YYYY-MM-DD (konversi jika di PDF tertulis DD-MM-YYYY atau DD/MM/YYYY)
-- "status": Status tepat seperti di PDF (contoh "Mahasiswa Baru (Daftar Ulang)", "Sudah Daftar Ulang", "Pendaftar (Proses PMB)", dll.)
+- "registration_no": Nomor Pendaftaran / NIM
+- "registered_at": Tanggal Registrasi format YYYY-MM-DD (konversi DD-MM-YYYY atau DD/MM/YYYY)
+- "status": Status tepat seperti di dokumen (contoh "Mahasiswa Baru (Daftar Ulang)", "Sudah Daftar Ulang", "Pendaftar (Proses PMB)", dll.)
 
-Kembalikan HANYA JSON array valid.
+Kembalikan HANYA JSON array valid tanpa teks tambahan atau markdown.
 PROMPT;
+    }
 
-        $payload = [
-            'contents' => [[
-                'role' => 'user',
-                'parts' => [
-                    ['text' => $prompt],
-                    [
-                        'inline_data' => [
-                            'mime_type' => 'application/pdf',
-                            'data' => base64_encode($pdfBytes),
-                        ],
-                    ],
+    /**
+     * @param  array<int, array<string, mixed>>  $parts
+     * @return array<int, array<string, string>>|null
+     */
+    private function callGeminiForStudentRows(array $parts): ?array
+    {
+        $models = $this->buildGeminiModelChain();
+        $timeout = max(45, min(120, $this->gemini->timeout));
+
+        foreach ($models as $model) {
+            $payload = [
+                'contents' => [[
+                    'role' => 'user',
+                    'parts' => $parts,
+                ]],
+                'generationConfig' => [
+                    'temperature' => 0.1,
+                    'responseMimeType' => 'application/json',
                 ],
-            ]],
-            'generationConfig' => [
-                'temperature' => 0.1,
-                'responseMimeType' => 'application/json',
-            ],
+            ];
+
+            $url = $this->gemini->baseURL . '/models/' . rawurlencode($model) . ':generateContent';
+            $ch = curl_init($url);
+            if ($ch === false) {
+                $this->lastGeminiError = 'Gagal menginisialisasi cURL ke Gemini.';
+                return null;
+            }
+
+            curl_setopt_array($ch, [
+                CURLOPT_RETURNTRANSFER => true,
+                CURLOPT_POST => true,
+                CURLOPT_HTTPHEADER => [
+                    'Content-Type: application/json',
+                    'x-goog-api-key: ' . $this->gemini->apiKey,
+                ],
+                CURLOPT_POSTFIELDS => json_encode($payload),
+                CURLOPT_CONNECTTIMEOUT => 10,
+                CURLOPT_TIMEOUT => $timeout,
+            ]);
+
+            $body = curl_exec($ch);
+            $curlErr = curl_error($ch);
+            $statusCode = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            curl_close($ch);
+
+            if ($body === false) {
+                $this->lastGeminiError = $model . ' cURL error: ' . ($curlErr !== '' ? $curlErr : 'koneksi gagal');
+                continue;
+            }
+
+            $decoded = json_decode($body, true);
+            if ($statusCode >= 400) {
+                $apiMsg = trim((string) ($decoded['error']['message'] ?? ''));
+                $shortMsg = $apiMsg !== '' ? mb_substr($apiMsg, 0, 140) : 'HTTP ' . $statusCode;
+                $this->lastGeminiError = "{$model} HTTP {$statusCode} ({$shortMsg})";
+                if ($statusCode === 401 || $statusCode === 403) {
+                    return null;
+                }
+                continue;
+            }
+
+            $rawText = '';
+            foreach (($decoded['candidates'][0]['content']['parts'] ?? []) as $part) {
+                if (! is_array($part) || ! empty($part['thought'])) {
+                    continue;
+                }
+                $rawText .= (string) ($part['text'] ?? '');
+            }
+
+            $items = $this->decodeGeminiJsonArray($rawText);
+            if ($items === null) {
+                $this->lastGeminiError = "{$model} mengembalikan respons non-JSON";
+                continue;
+            }
+
+            $normalized = $this->normalizeGeminiItems($items);
+            if ($normalized !== []) {
+                return $normalized;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    private function buildGeminiModelChain(): array
+    {
+        $candidates = [
+            trim($this->gemini->model),
+            'gemini-flash-latest',
+            'gemini-3.5-flash-lite',
+            'gemini-3.5-flash',
+            'gemini-3.8-flash',
         ];
 
-        $url = $this->gemini->baseURL . '/models/' . rawurlencode($this->gemini->model) . ':generateContent';
-        $ch = curl_init($url);
-        if ($ch === false) {
+        $unique = [];
+        foreach ($candidates as $m) {
+            if ($m !== '' && ! in_array($m, $unique, true)) {
+                $unique[] = $m;
+            }
+        }
+
+        return $unique;
+    }
+
+    /**
+     * @return array<int, mixed>|null
+     */
+    private function decodeGeminiJsonArray(string $rawText): ?array
+    {
+        $clean = trim($rawText);
+        if ($clean === '') {
             return null;
         }
 
-        curl_setopt_array($ch, [
-            CURLOPT_RETURNTRANSFER => true,
-            CURLOPT_POST => true,
-            CURLOPT_HTTPHEADER => [
-                'Content-Type: application/json',
-                'x-goog-api-key: ' . $this->gemini->apiKey,
-            ],
-            CURLOPT_POSTFIELDS => json_encode($payload),
-            CURLOPT_CONNECTTIMEOUT => 6,
-            CURLOPT_TIMEOUT => 30,
-        ]);
+        $clean = preg_replace('/^```(?:json)?\s*|\s*```$/i', '', $clean) ?? $clean;
+        $clean = trim($clean);
 
-        $body = curl_exec($ch);
-        $statusCode = (int) curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
-        curl_close($ch);
+        $decoded = json_decode($clean, true);
+        if (! is_array($decoded) && preg_match('/\[[\s\S]*\]/', $clean, $arrMatch)) {
+            $decoded = json_decode($arrMatch[0], true);
+        }
 
-        if ($body === false || $statusCode < 200 || $statusCode >= 300) {
+        if (! is_array($decoded)) {
             return null;
         }
 
-        $decoded = json_decode($body, true);
-        $rawText = '';
-        foreach (($decoded['candidates'][0]['content']['parts'] ?? []) as $part) {
-            $rawText .= (string) ($part['text'] ?? '');
-        }
-        $rawText = trim($rawText);
-        if ($rawText === '') {
-            return null;
+        if (array_is_list($decoded)) {
+            return $decoded;
         }
 
-        $rawText = preg_replace('/^```(?:json)?\s*|\s*```$/i', '', $rawText) ?? $rawText;
-        $items = json_decode($rawText, true);
-        if (! is_array($items)) {
-            return null;
+        foreach (['students', 'rows', 'data', 'items'] as $wrapKey) {
+            if (isset($decoded[$wrapKey]) && is_array($decoded[$wrapKey])) {
+                return array_values($decoded[$wrapKey]);
+            }
         }
 
+        if (isset($decoded['student_name'])) {
+            return [$decoded];
+        }
+
+        return null;
+    }
+
+    /**
+     * @param  array<int, mixed>  $items
+     * @return array<int, array<string, string>>
+     */
+    private function normalizeGeminiItems(array $items): array
+    {
         $normalized = [];
         foreach ($items as $item) {
             if (! is_array($item)) {
@@ -179,12 +354,44 @@ PROMPT;
     }
 
     /**
+     * @return array<int, string>
+     */
+    private function extractTextLinesWithPdftotext(string $filePath): array
+    {
+        if (! function_exists('exec')) {
+            return [];
+        }
+
+        try {
+            $output = [];
+            $exitCode = 1;
+            @exec('pdftotext -layout ' . escapeshellarg($filePath) . ' - 2>' . (DIRECTORY_SEPARATOR === '\\' ? 'NUL' : '/dev/null'), $output, $exitCode);
+            if ($exitCode !== 0 || ! is_array($output) || $output === []) {
+                return [];
+            }
+
+            $lines = [];
+            foreach ($output as $line) {
+                $clean = trim((string) $line);
+                if ($clean !== '') {
+                    $lines[] = $clean;
+                }
+            }
+
+            return $lines;
+        } catch (\Throwable $e) {
+            return [];
+        }
+    }
+
+    /**
      * Tier 2: Extract reconstructed text lines from PDF content streams in pure PHP.
      *
      * @return array<int, string>
      */
     public function extractTextLinesFromPdfBytes(string $bytes): array
     {
+        $cmap = $this->extractToUnicodeCmapFromPdfBytes($bytes);
         $lines = [];
         preg_match_all('/stream\r?\n(.*?)\r?\n?endstream/s', $bytes, $matches);
         $streams = $matches[1] ?? [];
@@ -199,7 +406,7 @@ PROMPT;
                 continue;
             }
 
-            foreach ($this->parseTextOperatorsFromContentStream($decoded) as $line) {
+            foreach ($this->parseTextOperatorsFromContentStream($decoded, $cmap) as $line) {
                 $trimmed = trim($line);
                 if ($trimmed !== '') {
                     $lines[] = $trimmed;
@@ -210,21 +417,21 @@ PROMPT;
         return $lines;
     }
 
-    private function decodePdfStream(string $stream): string
+    private function decodePdfStreamRaw(string $stream): string
     {
-        if (str_contains($stream, 'BT') && (str_contains($stream, 'Tj') || str_contains($stream, 'TJ'))) {
+        if (str_contains($stream, 'BT') || str_contains($stream, 'beginbfchar') || str_contains($stream, 'beginbfrange')) {
             return $stream;
         }
 
         $trimmed = ltrim($stream, "\r\n");
         foreach (['gzuncompress', 'gzinflate'] as $fn) {
             $out = @$fn($stream);
-            if (is_string($out) && $out !== '' && str_contains($out, 'BT')) {
+            if (is_string($out) && $out !== '') {
                 return $out;
             }
             if ($trimmed !== $stream) {
                 $out2 = @$fn($trimmed);
-                if (is_string($out2) && $out2 !== '' && str_contains($out2, 'BT')) {
+                if (is_string($out2) && $out2 !== '') {
                     return $out2;
                 }
             }
@@ -232,7 +439,7 @@ PROMPT;
 
         if (strlen($stream) > 2) {
             $out3 = @gzinflate(substr($stream, 2));
-            if (is_string($out3) && $out3 !== '' && str_contains($out3, 'BT')) {
+            if (is_string($out3) && $out3 !== '') {
                 return $out3;
             }
         }
@@ -240,31 +447,169 @@ PROMPT;
         return '';
     }
 
+    private function decodePdfStream(string $stream): string
+    {
+        $decoded = $this->decodePdfStreamRaw($stream);
+        if ($decoded !== '' && str_contains($decoded, 'BT')) {
+            return $decoded;
+        }
+
+        return '';
+    }
+
     /**
-     * Reconstruct lines with column tabs from PDF `BT ... ET` content stream.
+     * Extract ToUnicode CMap glyph-to-UTF8 mappings across all PDF streams.
      *
+     * @return array<string, string>
+     */
+    private function extractToUnicodeCmapFromPdfBytes(string $bytes): array
+    {
+        $cmap = [];
+        preg_match_all('/stream\r?\n(.*?)\r?\n?endstream/s', $bytes, $matches);
+        $streams = $matches[1] ?? [];
+        if ($streams === [] && (str_contains($bytes, 'beginbfchar') || str_contains($bytes, 'beginbfrange'))) {
+            $streams = [$bytes];
+        }
+
+        foreach ($streams as $streamRaw) {
+            $decoded = $this->decodePdfStreamRaw($streamRaw);
+            if ($decoded === '' || (! str_contains($decoded, 'beginbfchar') && ! str_contains($decoded, 'beginbfrange'))) {
+                continue;
+            }
+
+            if (preg_match_all('/beginbfchar\b(.*?)\bendbfchar/s', $decoded, $bfCharBlocks)) {
+                foreach ($bfCharBlocks[1] as $block) {
+                    if (preg_match_all('/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>/', $block, $pairs, PREG_SET_ORDER)) {
+                        foreach ($pairs as $pair) {
+                            $src = strtoupper($pair[1]);
+                            $txt = $this->unicodeHexToUtf8($pair[2]);
+                            if ($txt !== '') {
+                                $cmap[$src] = $txt;
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (preg_match_all('/beginbfrange\b(.*?)\bendbfrange/s', $decoded, $bfRangeBlocks)) {
+                foreach ($bfRangeBlocks[1] as $block) {
+                    if (preg_match_all('/<([0-9A-Fa-f]+)>\s*<([0-9A-Fa-f]+)>\s*(?:\[(.*?)\]|<([0-9A-Fa-f]+)>)/s', $block, $ranges, PREG_SET_ORDER)) {
+                        foreach ($ranges as $r) {
+                            $startHex = strtoupper($r[1]);
+                            $width = strlen($startHex);
+                            $start = (int) hexdec($startHex);
+                            $end = (int) hexdec($r[2]);
+                            if ($end < $start || ($end - $start) > 4096) {
+                                continue;
+                            }
+
+                            if (! empty($r[3])) {
+                                preg_match_all('/<([0-9A-Fa-f]+)>/', $r[3], $arrHexes);
+                                $idx = 0;
+                                for ($code = $start; $code <= $end; $code++, $idx++) {
+                                    if (! isset($arrHexes[1][$idx])) {
+                                        break;
+                                    }
+                                    $srcKey = str_pad(strtoupper(dechex($code)), $width, '0', STR_PAD_LEFT);
+                                    $txt = $this->unicodeHexToUtf8($arrHexes[1][$idx]);
+                                    if ($txt !== '') {
+                                        $cmap[$srcKey] = $txt;
+                                    }
+                                }
+                            } elseif (! empty($r[4])) {
+                                $dstBaseHex = $r[4];
+                                $dstBaseVal = (int) hexdec($dstBaseHex);
+                                $dstWidth = max(4, strlen($dstBaseHex));
+                                for ($offset = 0; $start + $offset <= $end; $offset++) {
+                                    $srcKey = str_pad(strtoupper(dechex($start + $offset)), $width, '0', STR_PAD_LEFT);
+                                    $dstHex = str_pad(strtoupper(dechex($dstBaseVal + $offset)), $dstWidth, '0', STR_PAD_LEFT);
+                                    $txt = $this->unicodeHexToUtf8($dstHex);
+                                    if ($txt !== '') {
+                                        $cmap[$srcKey] = $txt;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        return $cmap;
+    }
+
+    private function unicodeHexToUtf8(string $hex): string
+    {
+        $clean = preg_replace('/[^0-9A-Fa-f]/', '', $hex) ?? '';
+        if ($clean === '') {
+            return '';
+        }
+        if (strlen($clean) % 2 === 1) {
+            $clean = '0' . $clean;
+        }
+        $bin = @hex2bin($clean);
+        if (! is_string($bin) || $bin === '') {
+            return '';
+        }
+
+        if (strlen($bin) === 1) {
+            $ord = ord($bin);
+            return ($ord >= 0x20 && $ord <= 0x7E) ? $bin : '';
+        }
+
+        $utf8 = @mb_convert_encoding($bin, 'UTF-8', 'UTF-16BE');
+        if (! is_string($utf8) || $utf8 === '') {
+            return '';
+        }
+
+        return preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/u', '', $utf8) ?? '';
+    }
+
+    /**
+     * Reconstruct lines across ALL `BT ... ET` blocks using page-wide (X, Y) clustering.
+     *
+     * @param  array<string, string>  $cmap
      * @return array<int, string>
      */
-    private function parseTextOperatorsFromContentStream(string $content): array
+    private function parseTextOperatorsFromContentStream(string $content, array $cmap = []): array
     {
-        $lines = [];
         if (! preg_match_all('/BT\b(.*?)\bET/s', $content, $btBlocks)) {
             return [];
         }
 
+        $positionedFragments = [];
+        $fallbackLines = [];
+        $hasPositionedOps = false;
+        $seq = 0;
+
         foreach ($btBlocks[1] as $block) {
-            $tokens = $this->tokenizePdfContent($block);
+            $tokens = $this->tokenizePdfContent($block, $cmap);
+            $lineX = 0.0;
+            $lineY = 0.0;
+            $curX = 0.0;
+            $curY = 0.0;
+            $blockPositioned = false;
             $curLine = '';
-            $curX = null;
-            $curY = null;
             $stack = [];
 
-            $flushLine = static function () use (&$curLine, &$lines): void {
+            $flushFallback = static function () use (&$curLine, &$fallbackLines): void {
                 $clean = trim(preg_replace('/\s{2,}/', "\t", $curLine) ?? $curLine);
                 if ($clean !== '') {
-                    $lines[] = $clean;
+                    $fallbackLines[] = $clean;
                 }
                 $curLine = '';
+            };
+
+            $pushFragment = static function (string $txt, float $fx, float $fy) use (&$positionedFragments, &$seq): void {
+                $clean = trim($txt);
+                if ($clean !== '') {
+                    $positionedFragments[] = [
+                        'x' => $fx,
+                        'y' => $fy,
+                        'text' => $clean,
+                        'seq' => $seq++,
+                    ];
+                }
             };
 
             foreach ($tokens as $tok) {
@@ -273,31 +618,61 @@ PROMPT;
                     if ($op === 'Tm' && count($stack) >= 6) {
                         $x = (float) ($stack[count($stack) - 2]['val'] ?? 0);
                         $y = (float) ($stack[count($stack) - 1]['val'] ?? 0);
-                        if ($curY !== null && abs($y - $curY) > 2.5) {
-                            $flushLine();
-                        } elseif ($curX !== null && $x > $curX + 8.0 && $curLine !== '') {
-                            $curLine .= "\t";
+                        if ($curLine !== '') {
+                            $pushFragment($curLine, $curX, $curY);
+                            if (abs($y - $curY) > 2.5) {
+                                $flushFallback();
+                            } elseif ($x > $curX + 8.0) {
+                                $curLine .= "\t";
+                            }
+                            $curLine = '';
                         }
+                        $lineX = $x;
+                        $lineY = $y;
                         $curX = $x;
                         $curY = $y;
+                        $blockPositioned = true;
+                        $hasPositionedOps = true;
                         $stack = [];
                     } elseif (($op === 'Td' || $op === 'TD') && count($stack) >= 2) {
                         $dx = (float) ($stack[count($stack) - 2]['val'] ?? 0);
                         $dy = (float) ($stack[count($stack) - 1]['val'] ?? 0);
-                        if (abs($dy) > 2.5 && $curLine !== '') {
-                            $flushLine();
-                        } elseif ($dx > 8.0 && $curLine !== '') {
-                            $curLine .= "\t";
+                        if ($curLine !== '') {
+                            $pushFragment($curLine, $curX, $curY);
+                            if (abs($dy) > 2.5) {
+                                $flushFallback();
+                            } elseif ($dx > 8.0) {
+                                $curLine .= "\t";
+                            }
+                            $curLine = '';
                         }
-                        $curX = ($curX ?? 0.0) + $dx;
-                        $curY = ($curY ?? 0.0) + $dy;
+                        $lineX += $dx;
+                        $lineY += $dy;
+                        $curX = $lineX;
+                        $curY = $lineY;
+                        $blockPositioned = true;
+                        $hasPositionedOps = true;
                         $stack = [];
                     } elseif ($op === 'T*') {
-                        $flushLine();
+                        if ($curLine !== '') {
+                            $pushFragment($curLine, $curX, $curY);
+                            $flushFallback();
+                            $curLine = '';
+                        }
+                        $lineY -= 12.0;
+                        $curX = $lineX;
+                        $curY = $lineY;
                         $stack = [];
                     } elseif (($op === 'Tj' || $op === "'" || $op === '"') && $stack !== []) {
                         if ($op === "'" || $op === '"') {
-                            $flushLine();
+                            if ($curLine !== '') {
+                                $pushFragment($curLine, $curX, $curY);
+                                $flushFallback();
+                                $curLine = '';
+                            }
+                            $lineY -= 12.0;
+                            $curX = $lineX;
+                            $curY = $lineY;
                         }
                         $last = $stack[array_key_last($stack)];
                         if ($last['type'] === 'str') {
@@ -324,7 +699,70 @@ PROMPT;
                 }
             }
 
-            $flushLine();
+            if ($curLine !== '') {
+                if ($blockPositioned) {
+                    $pushFragment($curLine, $curX, $curY);
+                } else {
+                    $flushFallback();
+                }
+            }
+        }
+
+        if (! $hasPositionedOps || $positionedFragments === []) {
+            return $fallbackLines;
+        }
+
+        // Cluster fragments into rows by Y coordinate (tolerance 3.5 pt)
+        usort($positionedFragments, static fn (array $a, array $b): int => ($b['y'] <=> $a['y']) ?: ($a['x'] <=> $b['x']) ?: ($a['seq'] <=> $b['seq']));
+
+        $rows = [];
+        foreach ($positionedFragments as $frag) {
+            $placed = false;
+            for ($rIdx = count($rows) - 1; $rIdx >= 0; $rIdx--) {
+                if (abs($rows[$rIdx]['y'] - $frag['y']) <= 3.5) {
+                    $rows[$rIdx]['items'][] = $frag;
+                    $placed = true;
+                    break;
+                }
+                if ($rows[$rIdx]['y'] - $frag['y'] > 3.5) {
+                    break;
+                }
+            }
+            if (! $placed) {
+                $rows[] = ['y' => $frag['y'], 'items' => [$frag]];
+            }
+        }
+
+        $lines = [];
+        foreach ($rows as $row) {
+            $items = $row['items'];
+            usort($items, static fn (array $a, array $b): int => ($a['x'] <=> $b['x']) ?: ($a['seq'] <=> $b['seq']));
+
+            $lineOut = '';
+            $prevX = null;
+            $prevText = '';
+            foreach ($items as $item) {
+                $txt = $item['text'];
+                if ($lineOut === '') {
+                    $lineOut = $txt;
+                } else {
+                    $rawGap = $item['x'] - ($prevX ?? 0.0);
+                    $estEnd = ($prevX ?? 0.0) + (mb_strlen($prevText) * 3.8);
+                    $netGap = $item['x'] - $estEnd;
+                    if ($rawGap > 12.0 && $netGap > 6.0) {
+                        $lineOut .= "\t" . $txt;
+                    } else {
+                        $lineOut .= ' ' . $txt;
+                    }
+                }
+                $prevX = $item['x'];
+                $prevText = $txt;
+            }
+
+            $cleanLine = trim($lineOut);
+            if ($cleanLine !== '') {
+                $lines[] = $cleanLine;
+            }
         }
 
         return $lines;
@@ -333,9 +771,10 @@ PROMPT;
     /**
      * Minimal PDF content-stream tokenizer supporting literals (...), hex strings <...>, arrays [...], numbers, and operators.
      *
+     * @param  array<string, string>  $cmap
      * @return array<int, array<string, mixed>>
      */
-    private function tokenizePdfContent(string $src): array
+    private function tokenizePdfContent(string $src, array $cmap = []): array
     {
         $tokens = [];
         $len = strlen($src);
@@ -364,7 +803,7 @@ PROMPT;
                     break;
                 }
                 $hex = substr($src, $i + 1, $end - $i - 1);
-                $tokens[] = ['type' => 'str', 'val' => $this->decodePdfHexString($hex)];
+                $tokens[] = ['type' => 'str', 'val' => $this->decodePdfHexString($hex, $cmap)];
                 $i = $end + 1;
                 continue;
             }
@@ -384,7 +823,7 @@ PROMPT;
                             $i = $len;
                             break;
                         }
-                        $arr[] = ['type' => 'str', 'val' => $this->decodePdfHexString(substr($src, $i + 1, $end - $i - 1))];
+                        $arr[] = ['type' => 'str', 'val' => $this->decodePdfHexString(substr($src, $i + 1, $end - $i - 1), $cmap)];
                         $i = $end + 1;
                     } elseif ($c === '-' || $c === '+' || $c === '.' || ctype_digit($c)) {
                         $start = $i;
@@ -499,12 +938,53 @@ PROMPT;
         return [$out, $i];
     }
 
-    private function decodePdfHexString(string $hex): string
+    /**
+     * @param  array<string, string>  $cmap
+     */
+    private function decodePdfHexString(string $hex, array $cmap = []): string
     {
-        $clean = preg_replace('/[^0-9A-Fa-f]/', '', $hex) ?? '';
+        $clean = strtoupper(preg_replace('/[^0-9A-Fa-f]/', '', $hex) ?? '');
         if ($clean === '') {
             return '';
         }
+
+        if ($cmap !== []) {
+            $mapped = '';
+            $matchedAny = false;
+            $len = strlen($clean);
+            $i = 0;
+            while ($i < $len) {
+                if ($i + 4 <= $len) {
+                    $k4 = substr($clean, $i, 4);
+                    if (isset($cmap[$k4])) {
+                        $mapped .= $cmap[$k4];
+                        $matchedAny = true;
+                        $i += 4;
+                        continue;
+                    }
+                }
+                if ($i + 2 <= $len) {
+                    $k2 = substr($clean, $i, 2);
+                    if (isset($cmap[$k2])) {
+                        $mapped .= $cmap[$k2];
+                        $matchedAny = true;
+                        $i += 2;
+                        continue;
+                    }
+                    $ord = (int) hexdec($k2);
+                    if ($ord >= 0x20 && $ord <= 0x7E) {
+                        $mapped .= chr($ord);
+                    }
+                    $i += 2;
+                    continue;
+                }
+                $i++;
+            }
+            if ($matchedAny) {
+                return $mapped;
+            }
+        }
+
         if (strlen($clean) % 2 === 1) {
             $clean .= '0';
         }
@@ -531,7 +1011,6 @@ PROMPT;
             return [];
         }
 
-        // Split lines into columns (tab or 2+ spaces or pipe)
         $splitRows = [];
         foreach ($lines as $line) {
             $lineClean = trim($line);
@@ -567,6 +1046,9 @@ PROMPT;
             }
         }
 
+        // Detect document-level school_name and npsn from header/meta lines before the table
+        $docMeta = $this->detectDocumentSchoolMeta($splitRows, $headerIdx);
+
         $extracted = [];
         if ($headerIdx !== null) {
             for ($i = $headerIdx + 1; $i < count($splitRows); $i++) {
@@ -579,7 +1061,7 @@ PROMPT;
                 }
                 $row = $this->mapCellsUsingHeaderMap($cells, $colMap);
                 if ($row['student_name'] !== '' && ! ctype_digit($row['student_name'])) {
-                    $extracted[] = $row;
+                    $extracted[] = $this->applyDocSchoolMeta($row, $docMeta);
                 }
             }
         }
@@ -596,12 +1078,59 @@ PROMPT;
             if (preg_match('/^\d{1,4}[\.\)]?\s+(.+)$/', $r['raw'], $m)) {
                 $parsed = $this->parseHeuristicLine($r['cells'], $m[1]);
                 if ($parsed !== null) {
-                    $extracted[] = $parsed;
+                    $extracted[] = $this->applyDocSchoolMeta($parsed, $docMeta);
                 }
             }
         }
 
         return $extracted;
+    }
+
+    /**
+     * @param  array<int, array{raw: string, cells: array<int, string>}>  $splitRows
+     * @return array{school_name: string, npsn: string}
+     */
+    private function detectDocumentSchoolMeta(array $splitRows, ?int $headerIdx): array
+    {
+        $limit = $headerIdx !== null ? min($headerIdx, count($splitRows)) : min(12, count($splitRows));
+        $docSchool = '';
+        $docNpsn = '';
+
+        for ($i = 0; $i < $limit; $i++) {
+            $raw = trim($splitRows[$i]['raw']);
+            if ($docNpsn === '' && preg_match('/\bNPSN\s*[:\-]?\s*(\d{6,10})\b/i', $raw, $nm)) {
+                $docNpsn = trim($nm[1]);
+            }
+
+            if ($docSchool === '') {
+                $candidateSegments = $splitRows[$i]['cells'];
+                foreach ($candidateSegments as $seg) {
+                    $cleanSeg = trim(preg_replace('/^(?:asal\s+sekolah|nama\s+sekolah|sekolah)\s*[:\-]\s*/i', '', $seg) ?? $seg);
+                    if (preg_match('/^(?:SMK[SN]?|SMA[SN]?|MA[SN]?|SLTA|MAN)\b[\sA-Z0-9.\-()]{2,}$/i', $cleanSeg)) {
+                        $docSchool = trim((string) preg_replace('/\s*\bNPSN\b.*$/i', '', $cleanSeg));
+                        break;
+                    }
+                }
+            }
+        }
+
+        return ['school_name' => $docSchool, 'npsn' => $docNpsn];
+    }
+
+    /**
+     * @param  array<string, string>  $row
+     * @param  array{school_name: string, npsn: string}  $docMeta
+     * @return array<string, string>
+     */
+    private function applyDocSchoolMeta(array $row, array $docMeta): array
+    {
+        if ($row['school_name'] === '' && $docMeta['school_name'] !== '') {
+            $row['school_name'] = $docMeta['school_name'];
+        }
+        if ($row['npsn'] === '' && $docMeta['npsn'] !== '') {
+            $row['npsn'] = $docMeta['npsn'];
+        }
+        return $row;
     }
 
     /**
