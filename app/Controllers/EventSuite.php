@@ -8886,7 +8886,7 @@ class EventSuite extends BaseController
             ->withDetails()
             ->where('one_campus_pmb_students.school_report_id', $id);
         $campusScope = $this->currentOneCampusScope();
-        if ($campusScope !== null && $campusScope > 0) {
+        if ($campusScope !== null && $campusScope > 0 && (int) ($school['campus_id'] ?? 0) !== $campusScope) {
             $studentQuery->where('one_campus_pmb_students.campus_id', $campusScope);
         }
         $students = $studentQuery
@@ -10735,11 +10735,7 @@ class EventSuite extends BaseController
             if ($campusFilterId !== null && $campusFilterId > 0) {
                 $rowCid = (int) ($row['campus_id'] ?? 0);
                 $schoolCid = (int) ($row['school_campus_id'] ?? 0);
-                if ($rowCid > 0) {
-                    if ($rowCid !== $campusFilterId) {
-                        continue;
-                    }
-                } elseif ($schoolCid !== $campusFilterId) {
+                if ($schoolCid !== $campusFilterId && $rowCid !== $campusFilterId) {
                     continue;
                 }
             }
@@ -10889,7 +10885,10 @@ class EventSuite extends BaseController
     private function computeCampusScopedStudentsData(int $id, array $school, ?int $requestedCampusId = null, string $jurusanFilter = ''): array
     {
         $campusScope = $this->currentOneCampusScope();
-        $campusLocked = $campusScope !== null && $campusScope > 0;
+        $schoolCampusId = (int) ($school['campus_id'] ?? 0);
+        $hasCampusScope = $campusScope !== null && $campusScope > 0;
+        $ownsSchool = $hasCampusScope && $schoolCampusId > 0 && $schoolCampusId === $campusScope;
+        $campusLocked = $hasCampusScope && ! $ownsSchool;
         $effectiveCampusId = $campusLocked
             ? $campusScope
             : (($requestedCampusId !== null && $requestedCampusId > 0) ? $requestedCampusId : null);
@@ -10902,26 +10901,21 @@ class EventSuite extends BaseController
             ->orderBy('one_campus_pmb_students.student_name', 'ASC')
             ->findAll();
 
-        $schoolCampusId = (int) ($school['campus_id'] ?? 0);
         $formattedAll = [];
         foreach ($studentsRaw as $row) {
             $rowCid = (int) ($row['campus_id'] ?? 0);
             if ($campusLocked) {
-                if ($rowCid > 0) {
-                    if ($rowCid !== $campusScope) {
-                        continue;
-                    }
-                } elseif ($schoolCampusId !== $campusScope) {
+                if ($rowCid !== $campusScope) {
                     continue;
                 }
             }
             $formattedAll[] = $this->formatOneCampusStudentRow($row, $school);
         }
 
-        // Distinct campuses & jurusans available in scope (always include submitting campus)
+        // Distinct campuses & jurusans available in scope (always include submitting campus unless locked to another campus)
         $campusMap = [];
         $schoolCampusName = trim((string) ($school['campus_name'] ?? ''));
-        if ($schoolCampusId > 0 && $schoolCampusName !== '' && $schoolCampusName !== '-') {
+        if (! $campusLocked && $schoolCampusId > 0 && $schoolCampusName !== '' && $schoolCampusName !== '-') {
             $campusMap[$schoolCampusId] = ['id' => $schoolCampusId, 'name' => $schoolCampusName];
         }
         $jurusanMap = [];
@@ -10991,6 +10985,7 @@ class EventSuite extends BaseController
         }
 
         return [
+            'owns_school' => $ownsSchool,
             'campus_locked' => $campusLocked,
             'active_campus_id' => $effectiveCampusId,
             'selected_jurusan' => $jurusanFilter,
@@ -11009,7 +11004,13 @@ class EventSuite extends BaseController
 
         $school = (new \App\Models\OneCampusSchoolReportModel())->withCampus()->find($id);
         if (! $school) {
-            return $this->response->setJSON(['status' => 'error', 'message' => 'Data sekolah tidak ditemukan.']);
+            return $this->response->setStatusCode(404)->setJSON(['status' => 'error', 'message' => 'Data sekolah tidak ditemukan.']);
+        }
+
+        $campusScope = $this->currentOneCampusScope();
+        $schoolCampusId = (int) ($school['campus_id'] ?? 0);
+        if ($campusScope !== null && $campusScope <= 0) {
+            return $this->response->setStatusCode(403)->setJSON(['status' => 'error', 'message' => 'Akun Anda belum terhubung dengan kampus tertentu.']);
         }
 
         $this->reconcileOrphanedOneCampusStudents((string) ($school['pmb_period'] ?? '') ?: null);
@@ -11017,6 +11018,13 @@ class EventSuite extends BaseController
         $requestedCampusId = (int) ($this->request->getGet('campus_id') ?? 0) ?: null;
         $jurusanFilter = trim((string) ($this->request->getGet('jurusan') ?? ''));
         $scoped = $this->computeCampusScopedStudentsData($id, $school, $requestedCampusId, $jurusanFilter);
+
+        if ($campusScope !== null && $campusScope > 0 && $schoolCampusId !== $campusScope && $scoped['all'] === []) {
+            return $this->response->setStatusCode(403)->setJSON([
+                'status' => 'error',
+                'message' => 'Anda hanya dapat melihat data Pendaftar & Mahasiswa Daftar Ulang dari sekolah mitra kampus Anda.',
+            ]);
+        }
 
         $visibleCampuses = $this->visibleOneCampusCampuses((new CampusModel())->orderBy('name', 'ASC')->findAll());
         $campusOptions = array_map(static fn (array $c): array => [
@@ -11074,9 +11082,19 @@ class EventSuite extends BaseController
             return redirect()->to(site_url('one-campus/schools'))->with('error', 'Data sekolah tidak ditemukan.');
         }
 
+        $campusScope = $this->currentOneCampusScope();
+        $schoolCampusId = (int) ($school['campus_id'] ?? 0);
+        if ($campusScope !== null && $campusScope <= 0) {
+            return redirect()->to(site_url('one-campus/schools'))->with('error', 'Akun Anda belum terhubung dengan kampus tertentu.');
+        }
+
         $requestedCampusId = (int) ($this->request->getGet('campus_id') ?? 0) ?: null;
         $jurusanFilter = trim((string) ($this->request->getGet('jurusan') ?? ''));
         $scoped = $this->computeCampusScopedStudentsData($id, $school, $requestedCampusId, $jurusanFilter);
+
+        if ($campusScope !== null && $campusScope > 0 && $schoolCampusId !== $campusScope && $scoped['all'] === []) {
+            return redirect()->to(site_url('one-campus/schools'))->with('error', 'Anda hanya dapat melihat data Pendaftar & Mahasiswa Daftar Ulang dari sekolah mitra kampus Anda.');
+        }
 
         $resolvedNpsn = $this->resolveOneCampusSchoolNpsn($school);
         if ($resolvedNpsn !== '') {

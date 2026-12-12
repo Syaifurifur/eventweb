@@ -2686,7 +2686,6 @@ function openSchoolStudentsFromButton(btn, initialTab) {
     const d = btn.dataset || {};
     const schoolId = Number(d.schoolId || 0);
     const schoolName = d.schoolName || '';
-    const pageCid = Number(d.pageCampusId || 0);
     const meta = {
         npsn: d.schoolNpsn || '',
         pmb_period: d.schoolPeriod || '',
@@ -2694,7 +2693,7 @@ function openSchoolStudentsFromButton(btn, initialTab) {
         campus_name: d.schoolCampusName || '',
         bjs_status: d.schoolBjsStatus || 'Aktif',
     };
-    const initialCampusFilter = pageCid > 0 ? pageCid : 0;
+    const initialCampusFilter = 0;
     showSchoolStudents(schoolId, schoolName, initialTab, initialCampusFilter, false, meta);
 }
 
@@ -3169,7 +3168,7 @@ function downloadModalStudentsPdf(includeAllTabs) {
     const lists = getJurusanFilteredLists();
     const activeCampusText = studentModalState.campusIdFilter > 0
         ? (document.getElementById('modalFilterCampus')?.selectedOptions?.[0]?.textContent || studentModalState.schoolCampusName)
-        : (studentModalState.schoolCampusName || 'Semua Kampus');
+        : 'Semua Kampus';
 
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(13);
