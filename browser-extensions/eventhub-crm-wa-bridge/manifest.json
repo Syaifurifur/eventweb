@@ -17,9 +17,7 @@
       "matches": [
         "https://event.digitalspacehub.cloud/crm*",
         "http://localhost/crm*",
-        "http://localhost:*/crm*",
-        "http://127.0.0.1/crm*",
-        "http://127.0.0.1:*/crm*"
+        "http://127.0.0.1/crm*"
       ],
       "js": [
         "crm-bridge.js"

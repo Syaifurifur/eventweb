@@ -1983,27 +1983,33 @@ class CrmController extends BaseController
             return redirect()->to(site_url('crm'))->with('error', 'Format manifest.json ekstensi tidak valid.');
         }
 
-        // Automatically include the current CRM origin (and configured app.baseURL host) in content_scripts[0].matches
+        // Automatically include the current CRM origin (without port, as WebExtension match patterns forbid ports)
+        $matchPatternRegex = '/^(https?|wss?|file|ftp|\*):\/\/(\*|\*\.[^*\/:]+|[^*\/:]+)\/.*$/';
         $dynamicMatches = [];
-        $reqOrigin = '';
         if (function_exists('request') && request() !== null) {
-            $reqOrigin = rtrim((string) request()->getSchemeAndHttpHost(), '/');
-        }
-        if ($reqOrigin !== '' && preg_match('/^https?:\/\//i', $reqOrigin) === 1) {
-            $dynamicMatches[] = $reqOrigin . '/crm*';
+            $reqScheme = strtolower(trim((string) request()->getScheme()));
+            $reqHost = trim((string) request()->getHost());
+            if ($reqScheme !== '' && $reqHost !== '') {
+                $dynamicMatches[] = $reqScheme . '://' . $reqHost . '/crm*';
+            }
         }
         $siteOriginParsed = parse_url(site_url('crm'));
         if (is_array($siteOriginParsed) && ! empty($siteOriginParsed['scheme']) && ! empty($siteOriginParsed['host'])) {
-            $port = ! empty($siteOriginParsed['port']) ? (':' . (int) $siteOriginParsed['port']) : '';
-            $dynamicMatches[] = $siteOriginParsed['scheme'] . '://' . $siteOriginParsed['host'] . $port . '/crm*';
+            $dynamicMatches[] = strtolower((string) $siteOriginParsed['scheme']) . '://' . $siteOriginParsed['host'] . '/crm*';
         }
 
         if (isset($manifest['content_scripts'][0]['matches']) && is_array($manifest['content_scripts'][0]['matches'])) {
-            foreach ($dynamicMatches as $matchPattern) {
-                if (! in_array($matchPattern, $manifest['content_scripts'][0]['matches'], true)) {
-                    $manifest['content_scripts'][0]['matches'][] = $matchPattern;
+            $cleanMatches = [];
+            foreach (array_merge($manifest['content_scripts'][0]['matches'], $dynamicMatches) as $matchPattern) {
+                $pattern = trim((string) $matchPattern);
+                if ($pattern === '' || preg_match($matchPatternRegex, $pattern) !== 1) {
+                    continue;
+                }
+                if (! in_array($pattern, $cleanMatches, true)) {
+                    $cleanMatches[] = $pattern;
                 }
             }
+            $manifest['content_scripts'][0]['matches'] = $cleanMatches;
         }
 
         $browser = strtolower(trim((string) $this->request->getGet('browser')));
@@ -2015,7 +2021,10 @@ class CrmController extends BaseController
             $manifest['browser_specific_settings'] = [
                 'gecko' => [
                     'id' => 'crm-wa-helper@eventhub.bsi.ac.id',
-                    'strict_min_version' => '109.0',
+                    'strict_min_version' => '140.0',
+                    'data_collection_permissions' => [
+                        'required' => ['none'],
+                    ],
                 ],
             ];
         } else {
