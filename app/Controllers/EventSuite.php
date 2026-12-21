@@ -6213,37 +6213,106 @@ class EventSuite extends BaseController
         }
 
         // Cek kelengkapan 4 dokumen wajib (Proposal, Laporan, Dokumentasi Foto, Dokumentasi Video)
-        $eventIds = array_values(array_unique(array_filter(array_map(
-            static fn (array $ev): int => (int) ($ev['db_id'] ?? 0),
-            $filtered
-        ))));
+        $eventIds = [];
+        $eventCodeById = [];
+        foreach ($filtered as $ev) {
+            $eid = (int) ($ev['db_id'] ?? 0);
+            if ($eid > 0) {
+                $eventIds[] = $eid;
+                $eventCodeById[$eid] = (string) ($ev['id'] ?? '');
+            }
+        }
+        $eventIds = array_values(array_unique($eventIds));
         $requiredMap = $this->completionReportChecklistNames(); // ['laporan' => 'Laporan', 'proposal' => 'Proposal', 'foto' => 'Link Dokumentasi Foto', 'video' => 'Link Dokumentasi Video']
         $docsByEvent = [];
+        $docLinksByEvent = [];
+        $checklistUploaderByEvent = [];
         foreach ($eventIds as $eid) {
             $docsByEvent[$eid] = ['proposal' => false, 'laporan' => false, 'foto' => false, 'video' => false];
+            $docLinksByEvent[$eid] = ['proposal' => '', 'laporan' => '', 'foto' => '', 'video' => ''];
         }
 
+        $resolveDocUrl = static function (string $raw, string $docKey, string $eventCode): string {
+            $trimmed = trim($raw);
+            if ($trimmed === '') {
+                return '';
+            }
+            if (preg_match('/^https?:\/\//i', $trimmed) === 1) {
+                return $trimmed;
+            }
+            if ($docKey === 'proposal' && $eventCode !== '') {
+                return site_url('events/' . $eventCode . '/documents/proposal/file');
+            }
+            if ($docKey === 'laporan' && $eventCode !== '') {
+                return site_url('events/' . $eventCode . '/documents/report/file');
+            }
+
+            return $trimmed;
+        };
+
         if ($eventIds !== []) {
-            foreach ((new EventChecklistItemModel())->whereIn('event_id', $eventIds)->whereIn('name', array_values($requiredMap))->findAll() as $item) {
-                if (trim((string) ($item['drive_link'] ?? '')) === '') {
+            $checklistNames = array_merge(array_values($requiredMap), ['Link Upload Dokumentasi After Event']);
+            $checklistItems = (new EventChecklistItemModel())
+                ->select('event_checklist_items.*, submitter.name AS submitter_name')
+                ->join('users AS submitter', 'submitter.id = event_checklist_items.submitted_by', 'left')
+                ->whereIn('event_checklist_items.event_id', $eventIds)
+                ->whereIn('event_checklist_items.name', $checklistNames)
+                ->findAll();
+
+            foreach ($checklistItems as $item) {
+                $rawLink = trim((string) ($item['drive_link'] ?? ''));
+                if ($rawLink === '') {
                     continue;
                 }
                 $eid = (int) ($item['event_id'] ?? 0);
-                $k = array_search((string) ($item['name'] ?? ''), $requiredMap, true);
-                if ($k !== false && isset($docsByEvent[$eid])) {
+                if (! isset($docsByEvent[$eid])) {
+                    continue;
+                }
+
+                $itemNameNorm = strtolower(trim((string) ($item['name'] ?? '')));
+                $k = match ($itemNameNorm) {
+                    'proposal' => 'proposal',
+                    'laporan' => 'laporan',
+                    'link dokumentasi foto' => 'foto',
+                    'link dokumentasi video' => 'video',
+                    'link upload dokumentasi after event' => 'video',
+                    default => null,
+                };
+                if ($k === null) {
+                    continue;
+                }
+
+                $isLegacyAlias = $itemNameNorm === 'link upload dokumentasi after event';
+                if (! $isLegacyAlias) {
                     $docsByEvent[$eid][$k] = true;
+                }
+                if ($docLinksByEvent[$eid][$k] === '' || ! $isLegacyAlias) {
+                    $docLinksByEvent[$eid][$k] = $resolveDocUrl($rawLink, $k, $eventCodeById[$eid] ?? '');
+                }
+
+                $submitterName = trim((string) ($item['submitter_name'] ?? ''));
+                if ($submitterName !== '' && ! isset($checklistUploaderByEvent[$eid])) {
+                    $checklistUploaderByEvent[$eid] = $submitterName;
                 }
             }
             foreach ((new ProposalModel())->whereIn('event_id', $eventIds)->findAll() as $p) {
                 $eid = (int) ($p['event_id'] ?? 0);
-                if (isset($docsByEvent[$eid]) && trim((string) ($p['document_link'] ?? '')) !== '') {
+                $rawLink = trim((string) ($p['document_link'] ?? ''));
+                if (isset($docsByEvent[$eid]) && $rawLink !== '') {
                     $docsByEvent[$eid]['proposal'] = true;
+                    if ($docLinksByEvent[$eid]['proposal'] === '') {
+                        $docLinksByEvent[$eid]['proposal'] = $resolveDocUrl($rawLink, 'proposal', $eventCodeById[$eid] ?? '');
+                    }
                 }
             }
             foreach ((new ReportModel())->whereIn('event_id', $eventIds)->findAll() as $r) {
                 $eid = (int) ($r['event_id'] ?? 0);
-                if (isset($docsByEvent[$eid]) && trim((string) ($r['document_link'] ?? '')) !== '') {
+                $rawLink = trim((string) ($r['document_link'] ?? ''));
+                if (isset($docsByEvent[$eid]) && $rawLink !== '') {
                     $docsByEvent[$eid]['laporan'] = true;
+                    if ($docLinksByEvent[$eid]['laporan'] === '') {
+                        $docLinksByEvent[$eid]['laporan'] = $resolveDocUrl($rawLink, 'laporan', $eventCodeById[$eid] ?? '');
+                    }
                 }
             }
         }
@@ -6253,6 +6322,12 @@ class EventSuite extends BaseController
             $flags = $docsByEvent[$eid] ?? ['proposal' => false, 'laporan' => false, 'foto' => false, 'video' => false];
             $doneCount = count(array_filter($flags));
             $isAllComplete = $doneCount === 4;
+            $picName = trim((string) ($ev['created_by'] ?? ''));
+            if ($picName === '' || ctype_digit($picName)) {
+                $picName = (string) ($checklistUploaderByEvent[$eid] ?? '');
+            }
+            $ev['pic_name'] = $picName !== '' ? $picName : '-';
+            $ev['docs_links'] = $docLinksByEvent[$eid] ?? ['proposal' => '', 'laporan' => '', 'foto' => '', 'video' => ''];
             $ev['docs_complete'] = $isAllComplete;
             $ev['docs_count'] = $doneCount;
             $ev['docs_flags'] = $flags;
@@ -6286,11 +6361,30 @@ class EventSuite extends BaseController
         $items = $this->oneCampusFilteredEventRows($programKey, $selectedCampusId, $eventMonth);
 
         $rows = [
-            ['No', 'Kode Event', 'Kampus', 'Judul Kegiatan', 'Kategori', 'Tanggal Mulai', 'Tanggal Selesai', 'Waktu', 'Lokasi', 'PIC', 'Kelengkapan Dokumen', 'Status'],
+            [
+                'No',
+                'Kode Event',
+                'Kampus',
+                'Judul Kegiatan',
+                'Kategori',
+                'Tanggal Mulai',
+                'Tanggal Selesai',
+                'Waktu',
+                'Lokasi',
+                'PIC',
+                'Kelengkapan Dokumen',
+                'Link Proposal',
+                'Link Laporan',
+                'Link Dokumentasi Foto',
+                'Link Dokumentasi Video',
+                'Status',
+            ],
         ];
         foreach ($items as $index => $ev) {
             $docsCount = (int) ($ev['docs_count'] ?? 0);
             $effStatus = (string) ($ev['effective_status'] ?? $ev['status'] ?? 'disetujui');
+            $picName = trim((string) ($ev['pic_name'] ?? ($ev['created_by'] ?? '')));
+            $links = is_array($ev['docs_links'] ?? null) ? $ev['docs_links'] : [];
             $rows[] = [
                 (string) ($index + 1),
                 (string) ($ev['id'] ?? '-'),
@@ -6301,8 +6395,12 @@ class EventSuite extends BaseController
                 (string) ($ev['end_date'] ?? $ev['date'] ?? '-'),
                 (string) ($ev['time'] ?? '-'),
                 (string) ($ev['location'] ?? '-'),
-                (string) ($ev['pic_name'] ?? '-'),
+                $picName !== '' ? $picName : '-',
                 $docsCount . '/4 ' . ($docsCount === 4 ? 'Lengkap' : 'Dokumen'),
+                ($links['proposal'] ?? '') !== '' ? (string) $links['proposal'] : '-',
+                ($links['laporan'] ?? '') !== '' ? (string) $links['laporan'] : '-',
+                ($links['foto'] ?? '') !== '' ? (string) $links['foto'] : '-',
+                ($links['video'] ?? '') !== '' ? (string) $links['video'] : '-',
                 ucfirst($effStatus),
             ];
         }
@@ -14763,18 +14861,33 @@ class EventSuite extends BaseController
         }
 
         $sheetRows = [];
+        $hyperlinks = [];
+        $hyperlinkRels = [];
         foreach ($rows as $rowIndex => $row) {
             $cells = [];
             foreach (array_values($row) as $columnIndex => $value) {
                 $cellReference = $this->xlsxColumnName($columnIndex + 1) . ($rowIndex + 1);
-                $cells[] = '<c r="' . $cellReference . '" t="inlineStr"><is><t>' . $this->xmlValue((string) $value) . '</t></is></c>';
+                $textValue = (string) $value;
+                $cells[] = '<c r="' . $cellReference . '" t="inlineStr"><is><t>' . $this->xmlValue($textValue) . '</t></is></c>';
+
+                $trimmedUrl = trim($textValue);
+                if (preg_match('/^https?:\/\//i', $trimmedUrl) === 1) {
+                    $encodedUrl = str_replace(' ', '%20', $trimmedUrl);
+                    if (filter_var($encodedUrl, FILTER_VALIDATE_URL) !== false) {
+                        $relId = 'rId' . (count($hyperlinkRels) + 1);
+                        $hyperlinks[] = '<hyperlink ref="' . $cellReference . '" r:id="' . $relId . '"/>';
+                        $hyperlinkRels[] = '<Relationship Id="' . $relId . '" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink" Target="' . $this->xmlValue($encodedUrl) . '" TargetMode="External"/>';
+                    }
+                }
             }
             $sheetRows[] = '<row r="' . ($rowIndex + 1) . '">' . implode('', $cells) . '</row>';
         }
 
+        $hyperlinksXml = $hyperlinks !== [] ? '<hyperlinks>' . implode('', $hyperlinks) . '</hyperlinks>' : '';
         $sheetXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
-            . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+            . '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
             . '<sheetData>' . implode('', $sheetRows) . '</sheetData>'
+            . $hyperlinksXml
             . '</worksheet>';
 
         $safeSheetName = $this->xmlValue(substr(preg_replace('/[\\\\\\/?*\\[\\]:]/', ' ', $sheetName) ?: 'Event', 0, 31));
@@ -14786,6 +14899,9 @@ class EventSuite extends BaseController
             'xl/_rels/workbook.xml.rels' => '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>',
             'xl/worksheets/sheet1.xml' => $sheetXml,
         ];
+        if ($hyperlinkRels !== []) {
+            $entries['xl/worksheets/_rels/sheet1.xml.rels'] = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">' . implode('', $hyperlinkRels) . '</Relationships>';
+        }
 
         $tempDir = defined('WRITEPATH') && is_dir(WRITEPATH . 'cache') ? (WRITEPATH . 'cache') : sys_get_temp_dir();
         $path = @tempnam($tempDir, 'event-template-');
