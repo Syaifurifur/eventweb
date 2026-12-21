@@ -2619,17 +2619,10 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                     const extBadge = waExtensionReady
                         ? '<span class="crm-wa-ext-badge is-active">✅ Ekstensi WA Web Aktif</span>'
                         : '<span class="crm-wa-ext-badge is-missing">⚠️ Ekstensi Belum Terpasang</span>';
-                    const extDownloadHref = isFirefoxBrowser
-                        ? (WA_EXT_DOWNLOAD_URL + '?browser=firefox')
-                        : WA_EXT_DOWNLOAD_URL;
-                    const extDownloadLabel = isFirefoxBrowser
-                        ? '🦊 Download Ekstensi Firefox (.zip)'
-                        : '⬇️ Download Ekstensi (.zip)';
                     const extActions = '<span class="crm-wa-tip-actions">'
                         + extBadge
-                        + (!waExtensionReady
-                            ? '<a class="crm-wa-tip-btn" href="' + escapeHtml(extDownloadHref) + '">' + extDownloadLabel + '</a>'
-                            : '')
+                        + '<a class="crm-wa-tip-btn" href="' + escapeHtml(WA_EXT_DOWNLOAD_URL) + '">⬇️ Chrome/Edge (.zip)</a>'
+                        + '<a class="crm-wa-tip-btn" style="background:#ea580c;border-color:#c2410c;" href="' + escapeHtml(WA_EXT_DOWNLOAD_URL + '?browser=firefox') + '">🦊 Firefox (.zip)</a>'
                         + '<button type="button" class="crm-wa-tip-btn is-outline" data-open-wa-ext-guide>📖 Cara Pasang</button>'
                         + '</span>';
 
