@@ -1963,6 +1963,92 @@ class CrmController extends BaseController
             ->setBody($this->xlsxFromRows($rows, 'Data Siswa CRM'));
     }
 
+    public function downloadWaExtension()
+    {
+        $extDir = base_path('browser-extensions/eventhub-crm-wa-bridge');
+        $files = ['manifest.json', 'background.js', 'crm-bridge.js', 'wa-web-helper.js', 'README.txt'];
+
+        if (! is_dir($extDir) || ! class_exists(\ZipArchive::class)) {
+            return redirect()->to(site_url('crm'))->with('error', 'Paket ekstensi Chrome/Edge belum tersedia di server.');
+        }
+
+        $manifestPath = $extDir . DIRECTORY_SEPARATOR . 'manifest.json';
+        $manifestRaw = is_file($manifestPath) ? file_get_contents($manifestPath) : false;
+        if (! is_string($manifestRaw) || $manifestRaw === '') {
+            return redirect()->to(site_url('crm'))->with('error', 'File manifest.json ekstensi tidak ditemukan.');
+        }
+
+        $manifest = json_decode($manifestRaw, true);
+        if (! is_array($manifest)) {
+            return redirect()->to(site_url('crm'))->with('error', 'Format manifest.json ekstensi tidak valid.');
+        }
+
+        // Automatically include the current CRM origin (and configured app.baseURL host) in content_scripts[0].matches
+        $dynamicMatches = [];
+        $reqOrigin = '';
+        if (function_exists('request') && request() !== null) {
+            $reqOrigin = rtrim((string) request()->getSchemeAndHttpHost(), '/');
+        }
+        if ($reqOrigin !== '' && preg_match('/^https?:\/\//i', $reqOrigin) === 1) {
+            $dynamicMatches[] = $reqOrigin . '/crm*';
+        }
+        $siteOriginParsed = parse_url(site_url('crm'));
+        if (is_array($siteOriginParsed) && ! empty($siteOriginParsed['scheme']) && ! empty($siteOriginParsed['host'])) {
+            $port = ! empty($siteOriginParsed['port']) ? (':' . (int) $siteOriginParsed['port']) : '';
+            $dynamicMatches[] = $siteOriginParsed['scheme'] . '://' . $siteOriginParsed['host'] . $port . '/crm*';
+        }
+
+        if (isset($manifest['content_scripts'][0]['matches']) && is_array($manifest['content_scripts'][0]['matches'])) {
+            foreach ($dynamicMatches as $matchPattern) {
+                if (! in_array($matchPattern, $manifest['content_scripts'][0]['matches'], true)) {
+                    $manifest['content_scripts'][0]['matches'][] = $matchPattern;
+                }
+            }
+        }
+
+        $tempDir = defined('WRITEPATH') && is_dir(WRITEPATH . 'cache') ? (WRITEPATH . 'cache') : sys_get_temp_dir();
+        $zipPath = @tempnam($tempDir, 'crm-wa-ext-');
+        if ($zipPath === false) {
+            $zipPath = @tempnam(sys_get_temp_dir(), 'crm-wa-ext-');
+        }
+        if ($zipPath === false) {
+            return redirect()->to(site_url('crm'))->with('error', 'Gagal menyiapkan file unduhan ekstensi.');
+        }
+
+        $zip = new \ZipArchive();
+        if ($zip->open($zipPath, \ZipArchive::OVERWRITE) !== true) {
+            @unlink($zipPath);
+            return redirect()->to(site_url('crm'))->with('error', 'Gagal membuat arsip ZIP ekstensi.');
+        }
+
+        $folder = 'eventhub-crm-wa-helper';
+        foreach ($files as $fileName) {
+            if ($fileName === 'manifest.json') {
+                $encodedManifest = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+                $zip->addFromString($folder . '/manifest.json', is_string($encodedManifest) ? $encodedManifest : $manifestRaw);
+                continue;
+            }
+            $fullPath = $extDir . DIRECTORY_SEPARATOR . $fileName;
+            if (is_file($fullPath)) {
+                $zip->addFile($fullPath, $folder . '/' . $fileName);
+            }
+        }
+        $zip->close();
+
+        $zipContents = @file_get_contents($zipPath);
+        @unlink($zipPath);
+
+        if (! is_string($zipContents) || $zipContents === '') {
+            return redirect()->to(site_url('crm'))->with('error', 'Arsip ZIP ekstensi kosong.');
+        }
+
+        return $this->response
+            ->setHeader('Content-Type', 'application/zip')
+            ->setHeader('Content-Disposition', 'attachment; filename="eventhub-crm-wa-helper.zip"')
+            ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
+            ->setBody($zipContents);
+    }
+
     private function applyLeadFilters($builder): void
     {
         $pmbPeriod = trim((string) $this->request->getGet('pmb_period'));

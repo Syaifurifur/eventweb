@@ -427,6 +427,110 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
         [data-theme="dark"] .crm-wa-mode-tip strong {
             color: #6ee7b7;
         }
+        .crm-wa-tip-content {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            flex: 1;
+        }
+        .crm-wa-tip-actions {
+            display: inline-flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 6px;
+        }
+        .crm-wa-ext-badge {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 3px 8px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 700;
+            white-space: nowrap;
+        }
+        .crm-wa-ext-badge.is-active {
+            background: #dcfce7;
+            color: #166534;
+            border: 1px solid #86efac;
+        }
+        .crm-wa-ext-badge.is-missing {
+            background: #fef3c7;
+            color: #92400e;
+            border: 1px solid #fcd34d;
+        }
+        .crm-wa-tip-btn {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            padding: 4px 10px;
+            border-radius: 7px;
+            font-size: 11.5px;
+            font-weight: 700;
+            text-decoration: none;
+            cursor: pointer;
+            border: 1px solid #0f766e;
+            background: #0f766e;
+            color: #ffffff !important;
+            white-space: nowrap;
+        }
+        .crm-wa-tip-btn.is-outline {
+            background: #ffffff;
+            color: #0f766e !important;
+            border-color: #5eead4;
+        }
+        .crm-wa-tip-btn:hover {
+            filter: brightness(1.06);
+        }
+        .crm-global-toast {
+            position: fixed;
+            right: 20px;
+            bottom: 20px;
+            z-index: 10050;
+            max-width: min(420px, calc(100vw - 32px));
+            padding: 11px 16px;
+            border-radius: 10px;
+            background: #0f766e;
+            color: #ffffff;
+            font-size: 13px;
+            font-weight: 700;
+            box-shadow: 0 12px 28px rgba(15, 23, 42, 0.28);
+            border: 1px solid rgba(255, 255, 255, 0.18);
+        }
+        .crm-global-toast.is-error {
+            background: #dc2626;
+        }
+        .crm-global-toast[hidden] {
+            display: none !important;
+        }
+        .crm-wa-ext-steps {
+            margin: 10px 0 14px;
+            padding-left: 20px;
+            font-size: 13px;
+            line-height: 1.65;
+            color: #334155;
+        }
+        .crm-wa-ext-steps li {
+            margin-bottom: 6px;
+        }
+        .crm-wa-code-copy {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 2px 7px;
+            border-radius: 6px;
+            border: 1px solid #cbd5e1;
+            background: #f1f5f9;
+            font-family: monospace;
+            font-size: 12px;
+            color: #0f172a;
+            cursor: pointer;
+        }
+        .crm-wa-code-copy:hover {
+            background: #e2e8f0;
+        }
         .crm-proof-cell {
             display: flex;
             flex-direction: column;
@@ -1128,8 +1232,11 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                             <button type="button" class="crm-wa-mode-btn" data-wa-mode="app" title="Langsung arahkan ke WhatsApp Desktop App yang sedang terbuka tanpa tab baru">
                                 🖥️ WA Desktop App
                             </button>
-                            <button type="button" class="crm-wa-mode-btn" data-wa-mode="web" title="Buka WhatsApp Web pada 1 tab tetap (tidak membuka banyak tab baru)">
+                            <button type="button" class="crm-wa-mode-btn" data-wa-mode="web" title="Buka WhatsApp Web pada 1 tab yang sama (otomatis bila Ekstensi WA Web terpasang)">
                                 🌐 WA Web (1 Tab)
+                            </button>
+                            <button type="button" class="crm-wa-mode-btn" data-wa-mode="copy" title="Salin nomor WA ke clipboard tanpa membuka tab baru (siap paste di WA Web)">
+                                📋 Salin Nomor
                             </button>
                         </div>
                         <a href="<?= site_url('crm/export-excel?' . http_build_query($leadPagination['query'] ?? [])) ?>" class="primary-button compact-button" style="background:linear-gradient(135deg, #10b981, #059669); border-color:#059669; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; gap:6px;">
@@ -1719,9 +1826,45 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
         </div>
     </div>
 
+    <div id="crm-global-toast" class="crm-global-toast" hidden role="status" aria-live="polite"></div>
+
+    <dialog id="dialog-crm-wa-ext-guide" class="panel" style="max-width: 540px; width: 94%; border-radius: 14px; background: var(--surface, #ffffff); color: var(--ink, #1e293b); border: 1px solid var(--line, #cbd5e1); box-shadow: 0 18px 42px rgba(15, 23, 42, 0.32); padding: 20px 22px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding-bottom:10px; border-bottom:1px solid #e2e8f0;">
+            <h3 style="margin:0; font-size:1.05rem; font-weight:800; color:#0f766e;">
+                🧩 Cara Pasang Ekstensi WA Web (1 Tab)
+            </h3>
+            <button type="button" class="ghost-button compact-button" onclick="document.getElementById('dialog-crm-wa-ext-guide').close()">✕</button>
+        </div>
+        <p style="font-size:12.5px; color:#475569; margin:12px 0 6px; line-height:1.5;">
+            Cukup dipasang <strong>1x per PC</strong> di Google Chrome atau Microsoft Edge. Setelah aktif, setiap klik nomor WA di CRM akan <strong>langsung fokus &amp; pindah chat di tab WhatsApp Web yang sudah terbuka</strong> tanpa membuka tab baru.
+        </p>
+        <ol class="crm-wa-ext-steps">
+            <li>Klik tombol <strong>Download Ekstensi (.zip)</strong> di bawah lalu <strong>ekstrak (Extract All)</strong> ke folder yang tidak dihapus (misalnya <code>Documents\eventhub-crm-wa-helper</code>).</li>
+            <li>
+                Buka halaman ekstensi browser (klik untuk menyalin):
+                <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
+                    <button type="button" class="crm-wa-code-copy" data-copy-text="chrome://extensions">chrome://extensions 📋</button>
+                    <button type="button" class="crm-wa-code-copy" data-copy-text="edge://extensions">edge://extensions 📋</button>
+                </div>
+            </li>
+            <li>Aktifkan sakelar <strong>Developer mode / Mode pengembang</strong> di pojok kanan atas.</li>
+            <li>Klik <strong>Load unpacked / Muat yang dibongkar</strong>, lalu pilih folder <strong>eventhub-crm-wa-helper</strong> (yang berisi file <code>manifest.json</code>).</li>
+        </ol>
+        <div style="background:#f0fdfa; border:1px solid #99f6e4; border-radius:8px; padding:9px 12px; font-size:12px; color:#115e59; margin-bottom:14px;">
+            Setelah terpasang, <strong>refresh halaman CRM ini</strong>. Status otomatis berubah menjadi <strong>✅ Ekstensi WA Web Aktif</strong>.
+        </div>
+        <div style="display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px;">
+            <a class="crm-wa-tip-btn" href="<?= site_url('crm/wa-extension/download') ?>" style="padding:8px 14px; font-size:12.5px;">
+                ⬇️ Download Ekstensi (.zip)
+            </a>
+            <button type="button" class="ghost-button compact-button" onclick="document.getElementById('dialog-crm-wa-ext-guide').close()">Tutup</button>
+        </div>
+    </dialog>
+
     <script>
     (function () {
         const BASE_CRM_URL = <?= json_encode(rtrim(site_url('crm'), '/')) ?>;
+        const WA_EXT_DOWNLOAD_URL = <?= json_encode(site_url('crm/wa-extension/download')) ?>;
         const CSRF_TOKEN = <?= json_encode(function_exists('csrf_hash') ? csrf_hash() : csrf_token()) ?>;
         const CSRF_NAME = <?= json_encode('_token') ?>;
         const WORKSPACE_STATS = <?= json_encode($stats) ?>;
@@ -1741,6 +1884,8 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
         const copyMsgBtn = document.getElementById('crm-wa-copy-msg-btn');
         const fileInput = document.getElementById('crm-wa-file-input');
         const statusToast = document.getElementById('crm-wa-status-toast');
+        const globalToast = document.getElementById('crm-global-toast');
+        let globalToastTimer = null;
 
         const aiSourceLabel = document.getElementById('crm-ai-source-label');
         const aiCustomPrompt = document.getElementById('crm-ai-custom-prompt');
@@ -1761,12 +1906,22 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
         const savedGallery = document.getElementById('crm-wa-saved-gallery');
 
         function showToast(text, isError) {
-            if (!statusToast) return;
-            statusToast.textContent = text;
-            statusToast.style.color = isError ? '#dc2626' : '#059669';
-            setTimeout(() => {
-                if (statusToast.textContent === text) statusToast.textContent = '';
-            }, 4500);
+            if (statusToast) {
+                statusToast.textContent = text;
+                statusToast.style.color = isError ? '#dc2626' : '#059669';
+                setTimeout(() => {
+                    if (statusToast.textContent === text) statusToast.textContent = '';
+                }, 4500);
+            }
+            if (globalToast) {
+                globalToast.textContent = text;
+                globalToast.classList.toggle('is-error', Boolean(isError));
+                globalToast.hidden = false;
+                if (globalToastTimer) clearTimeout(globalToastTimer);
+                globalToastTimer = setTimeout(() => {
+                    globalToast.hidden = true;
+                }, 3200);
+            }
         }
 
         function postForm(url, dataObj) {
@@ -2368,7 +2523,7 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             });
         });
 
-        // === Mode Pembuka WhatsApp (PC/Laptop: WA Desktop App vs WA Web 1 Tab) ===
+        // === Mode Pembuka WhatsApp (PC/Laptop: WA Desktop App vs WA Web 1 Tab vs Salin Nomor) ===
         const CRM_WA_MODE_KEY = 'eventhub_crm_wa_mode';
         const isMobileDevice = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
         const waModeSwitcher = document.getElementById('crm-wa-mode-switcher');
@@ -2376,18 +2531,23 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
         const waModeButtons = document.querySelectorAll('[data-wa-mode]');
         const waOpenChatBtn = document.getElementById('crm-wa-open-chat-btn');
         let crmWaWebWindow = null;
+        let waExtensionReady = Boolean(document.documentElement && document.documentElement.dataset && document.documentElement.dataset.eventhubWaExt);
+        const pendingWaExtRequests = new Map();
 
         function getSavedWaMode() {
             try {
                 const stored = window.localStorage.getItem(CRM_WA_MODE_KEY);
-                return stored === 'web' ? 'web' : 'app';
+                if (stored === 'web' || stored === 'copy' || stored === 'app') {
+                    return stored;
+                }
+                return 'app';
             } catch (e) {
                 return 'app';
             }
         }
 
         function setSavedWaMode(mode) {
-            const safeMode = mode === 'web' ? 'web' : 'app';
+            const safeMode = (mode === 'web' || mode === 'copy') ? mode : 'app';
             try {
                 window.localStorage.setItem(CRM_WA_MODE_KEY, safeMode);
             } catch (e) {}
@@ -2402,6 +2562,14 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             return digits;
         }
 
+        function formatLocalWaPhone(raw) {
+            const normalized = normalizeWaPhone(raw);
+            if (normalized.startsWith('628')) {
+                return '0' + normalized.slice(2);
+            }
+            return normalized;
+        }
+
         function applyWaModeUI(mode) {
             waModeButtons.forEach(btn => {
                 const isActive = btn.getAttribute('data-wa-mode') === mode;
@@ -2410,24 +2578,54 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             });
             const tip = isMobileDevice
                 ? 'Buka chat di aplikasi WhatsApp'
-                : (mode === 'web'
-                    ? 'Buka chat di WhatsApp Web (1 tab tetap, tidak membuka tab baru berulang)'
-                    : 'Langsung arahkan ke WhatsApp Desktop App yang sedang terbuka (tanpa tab baru)');
+                : (mode === 'copy'
+                    ? 'Salin nomor WA ke clipboard (0 tab baru, siap paste di WhatsApp Web)'
+                    : (mode === 'web'
+                        ? (waExtensionReady
+                            ? 'Langsung pindah chat di tab WhatsApp Web yang aktif (Ekstensi Aktif)'
+                            : 'Buka di WhatsApp Web (pasang Ekstensi WA Web agar tidak membuka tab baru)')
+                        : 'Langsung arahkan ke WhatsApp Desktop App yang sedang terbuka (tanpa tab baru)'));
             document.querySelectorAll('a.crm-wa-direct-link[data-wa-phone]').forEach(link => {
                 link.setAttribute('title', tip);
             });
             if (waOpenChatBtn) {
-                waOpenChatBtn.setAttribute('title', tip + ' dengan draft pesan');
+                waOpenChatBtn.setAttribute('title', tip + (mode === 'copy' ? '' : ' dengan draft pesan'));
             }
             if (waModeTipEl) {
                 if (isMobileDevice) {
                     waModeTipEl.hidden = true;
                 } else {
                     waModeTipEl.hidden = false;
-                    waModeTipEl.innerHTML = mode === 'web'
-                        ? '<span>💡</span><span><strong>Mode WA Web (1 Tab):</strong> Semua klik nomor siswa akan memakai ulang <strong>1 tab WhatsApp Web yang sama</strong> agar tab tidak menumpuk. Jika menggunakan aplikasi WA Desktop, beralih ke <strong>WA Desktop App</strong> agar langsung berpindah chat tanpa reload.</span>'
-                        : '<span>💡</span><span><strong>Tips WA Desktop App:</strong> Pada klik pertama di Chrome/Edge, centang <strong>"Always allow / Selalu izinkan"</strong> pada popup pembukaan WhatsApp agar klik nomor berikutnya langsung berpindah chat di aplikasi WA Desktop yang sedang terbuka (tanpa tab baru). Belum instal WA Desktop? Ganti ke <strong>WA Web (1 Tab)</strong>.</span>';
+                    const extBadge = waExtensionReady
+                        ? '<span class="crm-wa-ext-badge is-active">✅ Ekstensi WA Web Aktif</span>'
+                        : '<span class="crm-wa-ext-badge is-missing">⚠️ Ekstensi Belum Terpasang</span>';
+                    const extActions = '<span class="crm-wa-tip-actions">'
+                        + extBadge
+                        + (!waExtensionReady
+                            ? '<a class="crm-wa-tip-btn" href="' + escapeHtml(WA_EXT_DOWNLOAD_URL) + '">⬇️ Download Ekstensi (.zip)</a>'
+                            : '')
+                        + '<button type="button" class="crm-wa-tip-btn is-outline" data-open-wa-ext-guide>📖 Cara Pasang</button>'
+                        + '</span>';
+
+                    if (mode === 'copy') {
+                        waModeTipEl.innerHTML = '<span>📋</span><div class="crm-wa-tip-content"><span><strong>Mode Salin Nomor:</strong> Klik nomor siswa untuk langsung menyalin ke clipboard (<strong>0 tab baru &amp; tanpa reload</strong>). Tinggal pindah ke tab WhatsApp Web Anda lalu tekan <strong>Ctrl+V</strong>.</span></div>';
+                    } else if (mode === 'web') {
+                        const webText = waExtensionReady
+                            ? '<strong>Mode WA Web (1 Tab):</strong> Ekstensi aktif! Klik nomor siswa akan <strong>langsung fokus &amp; pindah chat di tab WhatsApp Web yang sudah terbuka</strong> tanpa membuka tab baru.'
+                            : '<strong>Mode WA Web (1 Tab):</strong> Agar klik nomor tidak membuka tab baru (karena kebijakan keamanan <em>COOP</em> WhatsApp Web), pasang <strong>Ekstensi Chrome/Edge WA Web</strong> sekali saja atau gunakan mode <strong>📋 Salin Nomor</strong>.';
+                        waModeTipEl.innerHTML = '<span>🌐</span><div class="crm-wa-tip-content"><span>' + webText + '</span>' + extActions + '</div>';
+                    } else {
+                        waModeTipEl.innerHTML = '<span>💡</span><div class="crm-wa-tip-content"><span><strong>Tips WA Desktop App:</strong> Pada klik pertama di Chrome/Edge, centang <strong>"Always allow / Selalu izinkan"</strong> agar klik berikutnya langsung berpindah chat di aplikasi WA Desktop yang sedang terbuka (tanpa tab baru). Pakai WhatsApp Web? Pilih <strong>WA Web (1 Tab)</strong> atau <strong>Salin Nomor</strong>.</span></div>';
+                    }
                 }
+            }
+        }
+
+        function openWaWebFallback(phone, text) {
+            const webUrl = 'https://web.whatsapp.com/send?phone=' + phone + (text ? '&text=' + encodeURIComponent(text) : '');
+            crmWaWebWindow = window.open(webUrl, 'eventhub_crm_wa_tab');
+            if (crmWaWebWindow && typeof crmWaWebWindow.focus === 'function') {
+                crmWaWebWindow.focus();
             }
         }
 
@@ -2445,6 +2643,16 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             }
 
             const mode = getSavedWaMode();
+            if (mode === 'copy') {
+                const localNum = formatLocalWaPhone(phone);
+                if (text) {
+                    copyTextToClipboard(text, '📋 Draft pesan untuk ' + localNum + ' disalin! Tekan Ctrl+V di tab WA Web Anda.');
+                } else {
+                    copyTextToClipboard(localNum, '📋 Nomor ' + localNum + ' disalin! Tekan Ctrl+V di tab WA Web Anda.');
+                }
+                return;
+            }
+
             if (mode === 'app') {
                 const appUrl = 'whatsapp://send?phone=' + phone + (text ? '&text=' + encodeURIComponent(text) : '');
                 const tempLink = document.createElement('a');
@@ -2453,14 +2661,93 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                 document.body.appendChild(tempLink);
                 tempLink.click();
                 tempLink.remove();
-            } else {
-                const webUrl = 'https://web.whatsapp.com/send?phone=' + phone + (text ? '&text=' + encodeURIComponent(text) : '');
-                crmWaWebWindow = window.open(webUrl, 'eventhub_crm_wa_tab');
-                if (crmWaWebWindow && typeof crmWaWebWindow.focus === 'function') {
-                    crmWaWebWindow.focus();
+                return;
+            }
+
+            // Mode 'web'
+            if (waExtensionReady) {
+                const reqId = 'wa_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+                const fallbackTimer = setTimeout(() => {
+                    if (pendingWaExtRequests.has(reqId)) {
+                        pendingWaExtRequests.delete(reqId);
+                        openWaWebFallback(phone, text);
+                    }
+                }, 900);
+                pendingWaExtRequests.set(reqId, fallbackTimer);
+                window.postMessage(
+                    {
+                        type: 'EVENTHUB_WA_OPEN_CHAT',
+                        requestId: reqId,
+                        phone,
+                        text,
+                    },
+                    window.location.origin
+                );
+                return;
+            }
+
+            openWaWebFallback(phone, text);
+            showToast('💡 Pasang Ekstensi WA Web (.zip) di atas atau pilih Salin Nomor agar tidak membuka tab baru.');
+        }
+
+        // Listen for extension handshake & chat switch results
+        window.addEventListener('message', event => {
+            if (event.source !== window || event.origin !== window.location.origin) return;
+            const data = event.data;
+            if (!data || typeof data !== 'object') return;
+
+            if (data.type === 'EVENTHUB_WA_EXT_READY') {
+                if (!waExtensionReady) {
+                    waExtensionReady = true;
+                    applyWaModeUI(getSavedWaMode());
+                }
+                return;
+            }
+
+            if (data.type === 'EVENTHUB_WA_OPEN_CHAT_RESULT') {
+                const reqId = data.requestId || '';
+                const timer = pendingWaExtRequests.get(reqId);
+                if (timer) {
+                    clearTimeout(timer);
+                    pendingWaExtRequests.delete(reqId);
+                }
+                if (data.ok) {
+                    showToast(
+                        data.reused
+                            ? (data.instant
+                                ? '🌐 Langsung beralih ke chat di tab WhatsApp Web aktif!'
+                                : '🌐 Membuka chat di tab WhatsApp Web yang sama (0 tab baru)!')
+                            : '🌐 Membuka 1 tab WhatsApp Web (dipakai ulang untuk klik berikutnya).'
+                    );
+                } else {
+                    showToast(data.error || 'Gagal mengarahkan ke tab WhatsApp Web.', true);
                 }
             }
+        });
+
+        // Probe extension if already injected before this script ran
+        if (!isMobileDevice && !waExtensionReady) {
+            window.postMessage({ type: 'EVENTHUB_WA_EXT_PING' }, window.location.origin);
+            setTimeout(() => {
+                if (!waExtensionReady) {
+                    window.postMessage({ type: 'EVENTHUB_WA_EXT_PING' }, window.location.origin);
+                }
+            }, 600);
         }
+
+        document.addEventListener('click', e => {
+            const guideBtn = e.target.closest('[data-open-wa-ext-guide]');
+            if (guideBtn) {
+                const dlg = document.getElementById('dialog-crm-wa-ext-guide');
+                if (dlg && typeof dlg.showModal === 'function') dlg.showModal();
+                return;
+            }
+            const copyCodeBtn = e.target.closest('[data-copy-text]');
+            if (copyCodeBtn) {
+                const txt = copyCodeBtn.getAttribute('data-copy-text') || '';
+                if (txt) copyTextToClipboard(txt, '📋 ' + txt + ' disalin ke clipboard!');
+            }
+        });
 
         if (waModeSwitcher && !isMobileDevice) {
             waModeSwitcher.hidden = false;
@@ -2468,11 +2755,12 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                 btn.addEventListener('click', () => {
                     const selected = btn.getAttribute('data-wa-mode') || 'app';
                     setSavedWaMode(selected);
-                    showToast(
-                        selected === 'web'
-                            ? '🌐 Mode WA diatur ke WhatsApp Web (1 Tab tetap)'
-                            : '🖥️ Mode WA diatur ke WhatsApp Desktop App'
-                    );
+                    const msg = selected === 'copy'
+                        ? '📋 Mode WA diatur ke Salin Nomor (0 tab baru)'
+                        : (selected === 'web'
+                            ? '🌐 Mode WA diatur ke WhatsApp Web (1 Tab)'
+                            : '🖥️ Mode WA diatur ke WhatsApp Desktop App');
+                    showToast(msg);
                 });
             });
         }

@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "EventHub CRM - WhatsApp Web 1-Tab Helper",
+  "version": "1.0.0",
+  "description": "Mengarahkan klik nomor WA dari EventHub CRM langsung ke tab WhatsApp Web yang sudah terbuka tanpa membuka tab baru.",
+  "permissions": [
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://web.whatsapp.com/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://event.digitalspacehub.cloud/crm*",
+        "http://localhost/crm*",
+        "http://localhost:*/crm*",
+        "http://127.0.0.1/crm*",
+        "http://127.0.0.1:*/crm*"
+      ],
+      "js": [
+        "crm-bridge.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://web.whatsapp.com/*"
+      ],
+      "js": [
+        "wa-web-helper.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "EventHub CRM - WA Web 1-Tab Helper"
+  }
+}

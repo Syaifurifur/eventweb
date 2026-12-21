@@ -32,6 +32,7 @@ Route::prefix('crm')->middleware('crm.auth')->group(function (): void {
     Route::get('users', [CrmController::class, 'usersPage']);
     Route::get('monitoring', [CrmController::class, 'agentMonitoring']);
     Route::get('export-excel', [CrmController::class, 'exportExcel']);
+    Route::get('wa-extension/download', [CrmController::class, 'downloadWaExtension']);
     Route::post('pmb-clusters', [CrmController::class, 'storeCrmPmbCluster']);
     Route::post('pmb-clusters/set-default', [CrmController::class, 'setDefaultCrmPmbCluster']);
     Route::post('pmb-clusters/delete', [CrmController::class, 'deleteCrmPmbCluster']);
