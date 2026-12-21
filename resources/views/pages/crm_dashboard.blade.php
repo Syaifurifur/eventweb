@@ -1828,18 +1828,21 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
 
     <div id="crm-global-toast" class="crm-global-toast" hidden role="status" aria-live="polite"></div>
 
-    <dialog id="dialog-crm-wa-ext-guide" class="panel" style="max-width: 540px; width: 94%; border-radius: 14px; background: var(--surface, #ffffff); color: var(--ink, #1e293b); border: 1px solid var(--line, #cbd5e1); box-shadow: 0 18px 42px rgba(15, 23, 42, 0.32); padding: 20px 22px;">
+    <dialog id="dialog-crm-wa-ext-guide" class="panel" style="max-width: 580px; width: 94%; border-radius: 14px; background: var(--surface, #ffffff); color: var(--ink, #1e293b); border: 1px solid var(--line, #cbd5e1); box-shadow: 0 18px 42px rgba(15, 23, 42, 0.32); padding: 20px 22px;">
         <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; padding-bottom:10px; border-bottom:1px solid #e2e8f0;">
             <h3 style="margin:0; font-size:1.05rem; font-weight:800; color:#0f766e;">
-                🧩 Cara Pasang Ekstensi WA Web (1 Tab)
+                🧩 Cara Pasang Ekstensi WA Web (Chrome / Edge / Firefox)
             </h3>
             <button type="button" class="ghost-button compact-button" onclick="document.getElementById('dialog-crm-wa-ext-guide').close()">✕</button>
         </div>
         <p style="font-size:12.5px; color:#475569; margin:12px 0 6px; line-height:1.5;">
-            Cukup dipasang <strong>1x per PC</strong> di Google Chrome atau Microsoft Edge. Setelah aktif, setiap klik nomor WA di CRM akan <strong>langsung fokus &amp; pindah chat di tab WhatsApp Web yang sudah terbuka</strong> tanpa membuka tab baru.
+            Setelah aktif, setiap klik nomor WA di CRM akan <strong>langsung fokus &amp; pindah chat di tab WhatsApp Web yang sudah terbuka</strong> tanpa membuka tab baru.
         </p>
-        <ol class="crm-wa-ext-steps">
-            <li>Klik tombol <strong>Download Ekstensi (.zip)</strong> di bawah lalu <strong>ekstrak (Extract All)</strong> ke folder yang tidak dihapus (misalnya <code>Documents\eventhub-crm-wa-helper</code>).</li>
+        <div style="font-size:12.5px; font-weight:800; color:#0f172a; margin-top:10px;">
+            Google Chrome / Microsoft Edge (Permanen, cukup 1x per PC)
+        </div>
+        <ol class="crm-wa-ext-steps" style="margin-top:6px;">
+            <li>Klik <strong>Download Chrome/Edge (.zip)</strong> lalu <strong>ekstrak (Extract All)</strong> ke folder tetap (misalnya <code>Documents\eventhub-crm-wa-helper</code>).</li>
             <li>
                 Buka halaman ekstensi browser (klik untuk menyalin):
                 <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
@@ -1850,12 +1853,28 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             <li>Aktifkan sakelar <strong>Developer mode / Mode pengembang</strong> di pojok kanan atas.</li>
             <li>Klik <strong>Load unpacked / Muat yang dibongkar</strong>, lalu pilih folder <strong>eventhub-crm-wa-helper</strong> (yang berisi file <code>manifest.json</code>).</li>
         </ol>
+        <div style="font-size:12.5px; font-weight:800; color:#9a3412; margin-top:10px;">
+            🦊 Mozilla Firefox
+        </div>
+        <ol class="crm-wa-ext-steps" style="margin-top:6px;">
+            <li>Klik <strong>Download Firefox (.zip)</strong> di bawah.</li>
+            <li>
+                <strong>Uji cepat (sementara):</strong> ekstrak ZIP, buka alamat di bawah, klik <strong>Load Temporary Add-on...</strong> lalu pilih <code>manifest.json</code>.
+                <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:4px;">
+                    <button type="button" class="crm-wa-code-copy" data-copy-text="about:debugging#/runtime/this-firefox">about:debugging#/runtime/this-firefox 📋</button>
+                </div>
+            </li>
+            <li><strong>Pemasangan permanen di Firefox:</strong> unggah file <code>eventhub-crm-wa-helper-firefox.zip</code> (tanpa diekstrak) ke <strong>addons.mozilla.org/developers</strong> (gratis, mode <em>On your own / Unlisted</em>) untuk mendapatkan file <code>.xpi</code> resmi yang tetap aktif setelah Firefox ditutup.</li>
+        </ol>
         <div style="background:#f0fdfa; border:1px solid #99f6e4; border-radius:8px; padding:9px 12px; font-size:12px; color:#115e59; margin-bottom:14px;">
             Setelah terpasang, <strong>refresh halaman CRM ini</strong>. Status otomatis berubah menjadi <strong>✅ Ekstensi WA Web Aktif</strong>.
         </div>
         <div style="display:flex; flex-wrap:wrap; justify-content:flex-end; gap:8px;">
             <a class="crm-wa-tip-btn" href="<?= site_url('crm/wa-extension/download') ?>" style="padding:8px 14px; font-size:12.5px;">
-                ⬇️ Download Ekstensi (.zip)
+                ⬇️ Download Chrome/Edge (.zip)
+            </a>
+            <a class="crm-wa-tip-btn" href="<?= site_url('crm/wa-extension/download?browser=firefox') ?>" style="padding:8px 14px; font-size:12.5px; background:#ea580c; border-color:#c2410c;">
+                🦊 Download Firefox (.zip)
             </a>
             <button type="button" class="ghost-button compact-button" onclick="document.getElementById('dialog-crm-wa-ext-guide').close()">Tutup</button>
         </div>
@@ -2526,6 +2545,7 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
         // === Mode Pembuka WhatsApp (PC/Laptop: WA Desktop App vs WA Web 1 Tab vs Salin Nomor) ===
         const CRM_WA_MODE_KEY = 'eventhub_crm_wa_mode';
         const isMobileDevice = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
+        const isFirefoxBrowser = /Firefox\//i.test(navigator.userAgent || '');
         const waModeSwitcher = document.getElementById('crm-wa-mode-switcher');
         const waModeTipEl = document.getElementById('crm-wa-mode-tip');
         const waModeButtons = document.querySelectorAll('[data-wa-mode]');
@@ -2599,10 +2619,16 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                     const extBadge = waExtensionReady
                         ? '<span class="crm-wa-ext-badge is-active">✅ Ekstensi WA Web Aktif</span>'
                         : '<span class="crm-wa-ext-badge is-missing">⚠️ Ekstensi Belum Terpasang</span>';
+                    const extDownloadHref = isFirefoxBrowser
+                        ? (WA_EXT_DOWNLOAD_URL + '?browser=firefox')
+                        : WA_EXT_DOWNLOAD_URL;
+                    const extDownloadLabel = isFirefoxBrowser
+                        ? '🦊 Download Ekstensi Firefox (.zip)'
+                        : '⬇️ Download Ekstensi (.zip)';
                     const extActions = '<span class="crm-wa-tip-actions">'
                         + extBadge
                         + (!waExtensionReady
-                            ? '<a class="crm-wa-tip-btn" href="' + escapeHtml(WA_EXT_DOWNLOAD_URL) + '">⬇️ Download Ekstensi (.zip)</a>'
+                            ? '<a class="crm-wa-tip-btn" href="' + escapeHtml(extDownloadHref) + '">' + extDownloadLabel + '</a>'
                             : '')
                         + '<button type="button" class="crm-wa-tip-btn is-outline" data-open-wa-ext-guide>📖 Cara Pasang</button>'
                         + '</span>';
@@ -2612,7 +2638,9 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                     } else if (mode === 'web') {
                         const webText = waExtensionReady
                             ? '<strong>Mode WA Web (1 Tab):</strong> Ekstensi aktif! Klik nomor siswa akan <strong>langsung fokus &amp; pindah chat di tab WhatsApp Web yang sudah terbuka</strong> tanpa membuka tab baru.'
-                            : '<strong>Mode WA Web (1 Tab):</strong> Agar klik nomor tidak membuka tab baru (karena kebijakan keamanan <em>COOP</em> WhatsApp Web), pasang <strong>Ekstensi Chrome/Edge WA Web</strong> sekali saja atau gunakan mode <strong>📋 Salin Nomor</strong>.';
+                            : (isFirefoxBrowser
+                                ? '<strong>Mode WA Web (1 Tab) — Firefox:</strong> Pasang <strong>Ekstensi Firefox WA Web</strong> (klik <em>Cara Pasang</em> untuk opsi permanen gratis) atau gunakan mode <strong>📋 Salin Nomor</strong> agar tidak membuka tab baru.'
+                                : '<strong>Mode WA Web (1 Tab):</strong> Agar klik nomor tidak membuka tab baru (karena kebijakan keamanan <em>COOP</em> WhatsApp Web), pasang <strong>Ekstensi Chrome/Edge WA Web</strong> sekali saja atau gunakan mode <strong>📋 Salin Nomor</strong>.');
                         waModeTipEl.innerHTML = '<span>🌐</span><div class="crm-wa-tip-content"><span>' + webText + '</span>' + extActions + '</div>';
                     } else {
                         waModeTipEl.innerHTML = '<span>💡</span><div class="crm-wa-tip-content"><span><strong>Tips WA Desktop App:</strong> Pada klik pertama di Chrome/Edge, centang <strong>"Always allow / Selalu izinkan"</strong> agar klik berikutnya langsung berpindah chat di aplikasi WA Desktop yang sedang terbuka (tanpa tab baru). Pakai WhatsApp Web? Pilih <strong>WA Web (1 Tab)</strong> atau <strong>Salin Nomor</strong>.</span></div>';

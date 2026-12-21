@@ -2006,6 +2006,24 @@ class CrmController extends BaseController
             }
         }
 
+        $browser = strtolower(trim((string) $this->request->getGet('browser')));
+        $isFirefox = $browser === 'firefox';
+
+        if ($isFirefox) {
+            // Firefox MV3 uses background.scripts + browser_specific_settings.gecko
+            $manifest['background'] = ['scripts' => ['background.js']];
+            $manifest['browser_specific_settings'] = [
+                'gecko' => [
+                    'id' => 'crm-wa-helper@eventhub.bsi.ac.id',
+                    'strict_min_version' => '109.0',
+                ],
+            ];
+        } else {
+            // Chrome / Edge MV3 uses background.service_worker
+            $manifest['background'] = ['service_worker' => 'background.js'];
+            unset($manifest['browser_specific_settings']);
+        }
+
         $tempDir = defined('WRITEPATH') && is_dir(WRITEPATH . 'cache') ? (WRITEPATH . 'cache') : sys_get_temp_dir();
         $zipPath = @tempnam($tempDir, 'crm-wa-ext-');
         if ($zipPath === false) {
@@ -2021,16 +2039,18 @@ class CrmController extends BaseController
             return redirect()->to(site_url('crm'))->with('error', 'Gagal membuat arsip ZIP ekstensi.');
         }
 
-        $folder = 'eventhub-crm-wa-helper';
+        // Firefox expects manifest.json at archive root (directly signable on addons.mozilla.org);
+        // Chrome/Edge wraps files in a single folder ready for Load unpacked after extract.
+        $entryPrefix = $isFirefox ? '' : 'eventhub-crm-wa-helper/';
         foreach ($files as $fileName) {
             if ($fileName === 'manifest.json') {
                 $encodedManifest = json_encode($manifest, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-                $zip->addFromString($folder . '/manifest.json', is_string($encodedManifest) ? $encodedManifest : $manifestRaw);
+                $zip->addFromString($entryPrefix . 'manifest.json', is_string($encodedManifest) ? $encodedManifest : $manifestRaw);
                 continue;
             }
             $fullPath = $extDir . DIRECTORY_SEPARATOR . $fileName;
             if (is_file($fullPath)) {
-                $zip->addFile($fullPath, $folder . '/' . $fileName);
+                $zip->addFile($fullPath, $entryPrefix . $fileName);
             }
         }
         $zip->close();
@@ -2042,9 +2062,11 @@ class CrmController extends BaseController
             return redirect()->to(site_url('crm'))->with('error', 'Arsip ZIP ekstensi kosong.');
         }
 
+        $downloadName = $isFirefox ? 'eventhub-crm-wa-helper-firefox.zip' : 'eventhub-crm-wa-helper.zip';
+
         return $this->response
             ->setHeader('Content-Type', 'application/zip')
-            ->setHeader('Content-Disposition', 'attachment; filename="eventhub-crm-wa-helper.zip"')
+            ->setHeader('Content-Disposition', 'attachment; filename="' . $downloadName . '"')
             ->setHeader('Cache-Control', 'no-store, no-cache, must-revalidate')
             ->setBody($zipContents);
     }

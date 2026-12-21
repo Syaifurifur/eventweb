@@ -1,4 +1,6 @@
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+const extApi = (typeof browser !== 'undefined' && browser.runtime) ? browser : chrome;
+
+extApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.type !== 'WA_SWITCH_CHAT') {
     return false;
   }

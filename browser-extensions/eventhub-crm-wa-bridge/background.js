@@ -1,4 +1,6 @@
-chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+const extApi = (typeof browser !== 'undefined' && browser.runtime && browser.tabs) ? browser : chrome;
+
+extApi.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (!msg || msg.type !== 'OPEN_WA_CHAT') {
     return false;
   }
@@ -17,7 +19,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
   (async () => {
     try {
-      const tabs = await chrome.tabs.query({ url: 'https://web.whatsapp.com/*' });
+      const tabs = await extApi.tabs.query({ url: 'https://web.whatsapp.com/*' });
 
       if (Array.isArray(tabs) && tabs.length > 0) {
         // Prefer an active tab, otherwise the most recently accessed / first matching tab
@@ -28,14 +30,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const existingTab = tabs[0];
 
         try {
-          await chrome.windows.update(existingTab.windowId, { focused: true });
+          await extApi.windows.update(existingTab.windowId, { focused: true });
         } catch (e) {}
-        await chrome.tabs.update(existingTab.id, { active: true });
+        await extApi.tabs.update(existingTab.id, { active: true });
 
         // Attempt instant in-app chat switch without full page reload
         let switchedInstantly = false;
         try {
-          const resp = await chrome.tabs.sendMessage(existingTab.id, {
+          const resp = await extApi.tabs.sendMessage(existingTab.id, {
             type: 'WA_SWITCH_CHAT',
             phone,
             text,
@@ -47,7 +49,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
 
         // Fallback: reuse the exact same tab URL (still 0 new tabs)
         if (!switchedInstantly) {
-          await chrome.tabs.update(existingTab.id, { url: targetUrl, active: true });
+          await extApi.tabs.update(existingTab.id, { url: targetUrl, active: true });
         }
 
         sendResponse({ ok: true, reused: true, instant: switchedInstantly });
@@ -55,7 +57,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       }
 
       // No WhatsApp Web tab is open yet — open exactly 1 tab
-      await chrome.tabs.create({ url: targetUrl, active: true });
+      await extApi.tabs.create({ url: targetUrl, active: true });
       sendResponse({ ok: true, reused: false, instant: false });
     } catch (err) {
       sendResponse({ ok: false, error: (err && err.message) || 'Gagal mengarahkan ke tab WhatsApp Web.' });
