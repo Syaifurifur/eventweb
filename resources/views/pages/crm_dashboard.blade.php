@@ -342,6 +342,91 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
             transform: translateY(-1px);
             box-shadow: 0 5px 12px rgba(18, 140, 126, 0.35);
         }
+        .crm-wa-mode-switcher {
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            background: #f1f5f9;
+            border: 1px solid #cbd5e1;
+            border-radius: 10px;
+            padding: 3px;
+        }
+        .crm-wa-mode-switcher[hidden] {
+            display: none !important;
+        }
+        .crm-wa-mode-label {
+            font-size: 11.5px;
+            font-weight: 700;
+            color: #475569;
+            padding: 0 6px;
+            white-space: nowrap;
+        }
+        .crm-wa-mode-btn {
+            border: 1px solid transparent;
+            background: transparent;
+            color: #334155;
+            font-size: 11.5px;
+            font-weight: 700;
+            padding: 5px 10px;
+            border-radius: 7px;
+            cursor: pointer;
+            transition: all 0.15s ease;
+            white-space: nowrap;
+        }
+        .crm-wa-mode-btn:hover {
+            background: #e2e8f0;
+        }
+        .crm-wa-mode-btn.is-active {
+            background: #0f766e;
+            border-color: #0d9488;
+            color: #ffffff;
+            box-shadow: 0 2px 6px rgba(15, 118, 110, 0.25);
+        }
+        [data-theme="dark"] .crm-wa-mode-switcher {
+            background: #1e293b;
+            border-color: #334155;
+        }
+        [data-theme="dark"] .crm-wa-mode-label {
+            color: #cbd5e1;
+        }
+        [data-theme="dark"] .crm-wa-mode-btn {
+            color: #e2e8f0;
+        }
+        [data-theme="dark"] .crm-wa-mode-btn:hover {
+            background: #334155;
+        }
+        [data-theme="dark"] .crm-wa-mode-btn.is-active {
+            background: #10b981;
+            border-color: #059669;
+            color: #052e16;
+        }
+        .crm-wa-mode-tip {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            margin: 0 0 12px;
+            padding: 8px 12px;
+            border-radius: 9px;
+            background: #f0fdfa;
+            border: 1px solid #99f6e4;
+            color: #115e59;
+            font-size: 12px;
+            line-height: 1.45;
+        }
+        .crm-wa-mode-tip[hidden] {
+            display: none !important;
+        }
+        .crm-wa-mode-tip strong {
+            color: #0f766e;
+        }
+        [data-theme="dark"] .crm-wa-mode-tip {
+            background: rgba(16, 185, 129, 0.12);
+            border-color: rgba(52, 211, 153, 0.35);
+            color: #d1fae5;
+        }
+        [data-theme="dark"] .crm-wa-mode-tip strong {
+            color: #6ee7b7;
+        }
         .crm-proof-cell {
             display: flex;
             flex-direction: column;
@@ -1038,6 +1123,15 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                 <div class="crm-board-header">
                     <h2>Data Siswa CRM &amp; Follow-Up WhatsApp</h2>
                     <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                        <div id="crm-wa-mode-switcher" class="crm-wa-mode-switcher" hidden title="Pilih cara membuka WhatsApp saat klik nomor di PC/Laptop">
+                            <span class="crm-wa-mode-label">Mode WA:</span>
+                            <button type="button" class="crm-wa-mode-btn" data-wa-mode="app" title="Langsung arahkan ke WhatsApp Desktop App yang sedang terbuka tanpa tab baru">
+                                🖥️ WA Desktop App
+                            </button>
+                            <button type="button" class="crm-wa-mode-btn" data-wa-mode="web" title="Buka WhatsApp Web pada 1 tab tetap (tidak membuka banyak tab baru)">
+                                🌐 WA Web (1 Tab)
+                            </button>
+                        </div>
                         <a href="<?= site_url('crm/export-excel?' . http_build_query($leadPagination['query'] ?? [])) ?>" class="primary-button compact-button" style="background:linear-gradient(135deg, #10b981, #059669); border-color:#059669; font-weight:700; text-decoration:none; display:inline-flex; align-items:center; gap:6px;">
                             📥 Download Excel CRM (<?= esc((string) $leadPagination['total']) ?>)
                         </a>
@@ -1076,6 +1170,8 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                         <?php endif; ?>
                     </div>
                 </div>
+
+                <div id="crm-wa-mode-tip" class="crm-wa-mode-tip" hidden></div>
 
                 <form class="crm-filter-bar" action="<?= site_url('crm') ?>" method="get">
                     <select class="control" name="pmb_period">
@@ -1265,9 +1361,10 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                                                 <a
                                                     class="crm-wa-direct-link"
                                                     href="https://wa.me/<?= esc($whatsappLinkNumber) ?>"
+                                                    data-wa-phone="<?= esc($whatsappLinkNumber, 'attr') ?>"
                                                     target="_blank"
                                                     rel="noopener"
-                                                    title="Buka WhatsApp Web/App Eksternal"
+                                                    title="Buka WhatsApp"
                                                 >
                                                     <span>📱 <?= esc($lead['whatsapp']) ?> ↗</span>
                                                 </a>
@@ -1526,6 +1623,9 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
                             <button type="button" class="crm-wa-btn-send-wa" id="crm-wa-copy-msg-btn" title="Salin pesan ke clipboard">
                                 📋 Salin Pesan
+                            </button>
+                            <button type="button" class="crm-wa-direct-link" id="crm-wa-open-chat-btn" style="cursor:pointer;padding:8px 14px;font-size:12.5px;" title="Buka chat WhatsApp siswa dengan isi draft pesan sesuai Mode WA aktif">
+                                💬 Kirim ke WhatsApp
                             </button>
                         </div>
                     </div>
@@ -2267,6 +2367,139 @@ $convPct = (int) ($stats['total'] ?? 0) > 0
                     });
             });
         });
+
+        // === Mode Pembuka WhatsApp (PC/Laptop: WA Desktop App vs WA Web 1 Tab) ===
+        const CRM_WA_MODE_KEY = 'eventhub_crm_wa_mode';
+        const isMobileDevice = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent || '');
+        const waModeSwitcher = document.getElementById('crm-wa-mode-switcher');
+        const waModeTipEl = document.getElementById('crm-wa-mode-tip');
+        const waModeButtons = document.querySelectorAll('[data-wa-mode]');
+        const waOpenChatBtn = document.getElementById('crm-wa-open-chat-btn');
+        let crmWaWebWindow = null;
+
+        function getSavedWaMode() {
+            try {
+                const stored = window.localStorage.getItem(CRM_WA_MODE_KEY);
+                return stored === 'web' ? 'web' : 'app';
+            } catch (e) {
+                return 'app';
+            }
+        }
+
+        function setSavedWaMode(mode) {
+            const safeMode = mode === 'web' ? 'web' : 'app';
+            try {
+                window.localStorage.setItem(CRM_WA_MODE_KEY, safeMode);
+            } catch (e) {}
+            applyWaModeUI(safeMode);
+        }
+
+        function normalizeWaPhone(raw) {
+            const digits = String(raw || '').replace(/\D+/g, '');
+            if (!digits) return '';
+            if (digits.startsWith('0')) return '62' + digits.slice(1);
+            if (digits.startsWith('8')) return '62' + digits;
+            return digits;
+        }
+
+        function applyWaModeUI(mode) {
+            waModeButtons.forEach(btn => {
+                const isActive = btn.getAttribute('data-wa-mode') === mode;
+                btn.classList.toggle('is-active', isActive);
+                btn.setAttribute('aria-pressed', isActive ? 'true' : 'false');
+            });
+            const tip = isMobileDevice
+                ? 'Buka chat di aplikasi WhatsApp'
+                : (mode === 'web'
+                    ? 'Buka chat di WhatsApp Web (1 tab tetap, tidak membuka tab baru berulang)'
+                    : 'Langsung arahkan ke WhatsApp Desktop App yang sedang terbuka (tanpa tab baru)');
+            document.querySelectorAll('a.crm-wa-direct-link[data-wa-phone]').forEach(link => {
+                link.setAttribute('title', tip);
+            });
+            if (waOpenChatBtn) {
+                waOpenChatBtn.setAttribute('title', tip + ' dengan draft pesan');
+            }
+            if (waModeTipEl) {
+                if (isMobileDevice) {
+                    waModeTipEl.hidden = true;
+                } else {
+                    waModeTipEl.hidden = false;
+                    waModeTipEl.innerHTML = mode === 'web'
+                        ? '<span>💡</span><span><strong>Mode WA Web (1 Tab):</strong> Semua klik nomor siswa akan memakai ulang <strong>1 tab WhatsApp Web yang sama</strong> agar tab tidak menumpuk. Jika menggunakan aplikasi WA Desktop, beralih ke <strong>WA Desktop App</strong> agar langsung berpindah chat tanpa reload.</span>'
+                        : '<span>💡</span><span><strong>Tips WA Desktop App:</strong> Pada klik pertama di Chrome/Edge, centang <strong>"Always allow / Selalu izinkan"</strong> pada popup pembukaan WhatsApp agar klik nomor berikutnya langsung berpindah chat di aplikasi WA Desktop yang sedang terbuka (tanpa tab baru). Belum instal WA Desktop? Ganti ke <strong>WA Web (1 Tab)</strong>.</span>';
+                }
+            }
+        }
+
+        function openCrmWhatsApp(rawPhone, draftText) {
+            const phone = normalizeWaPhone(rawPhone);
+            if (!phone) {
+                showToast('Nomor WhatsApp siswa belum tersedia.', true);
+                return;
+            }
+            const text = String(draftText || '').trim();
+            if (isMobileDevice) {
+                const mobileUrl = 'https://wa.me/' + phone + (text ? '?text=' + encodeURIComponent(text) : '');
+                window.open(mobileUrl, '_blank', 'noopener');
+                return;
+            }
+
+            const mode = getSavedWaMode();
+            if (mode === 'app') {
+                const appUrl = 'whatsapp://send?phone=' + phone + (text ? '&text=' + encodeURIComponent(text) : '');
+                const tempLink = document.createElement('a');
+                tempLink.href = appUrl;
+                tempLink.style.display = 'none';
+                document.body.appendChild(tempLink);
+                tempLink.click();
+                tempLink.remove();
+            } else {
+                const webUrl = 'https://web.whatsapp.com/send?phone=' + phone + (text ? '&text=' + encodeURIComponent(text) : '');
+                crmWaWebWindow = window.open(webUrl, 'eventhub_crm_wa_tab');
+                if (crmWaWebWindow && typeof crmWaWebWindow.focus === 'function') {
+                    crmWaWebWindow.focus();
+                }
+            }
+        }
+
+        if (waModeSwitcher && !isMobileDevice) {
+            waModeSwitcher.hidden = false;
+            waModeButtons.forEach(btn => {
+                btn.addEventListener('click', () => {
+                    const selected = btn.getAttribute('data-wa-mode') || 'app';
+                    setSavedWaMode(selected);
+                    showToast(
+                        selected === 'web'
+                            ? '🌐 Mode WA diatur ke WhatsApp Web (1 Tab tetap)'
+                            : '🖥️ Mode WA diatur ke WhatsApp Desktop App'
+                    );
+                });
+            });
+        }
+
+        applyWaModeUI(getSavedWaMode());
+
+        document.addEventListener('click', e => {
+            const link = e.target.closest('a.crm-wa-direct-link[data-wa-phone]');
+            if (!link) return;
+            if (isMobileDevice) return;
+            if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+
+            const phone = link.getAttribute('data-wa-phone') || '';
+            if (!phone) return;
+            e.preventDefault();
+            openCrmWhatsApp(phone, '');
+        });
+
+        if (waOpenChatBtn) {
+            waOpenChatBtn.addEventListener('click', () => {
+                if (!activeLead) {
+                    showToast('Pilih data siswa terlebih dahulu.', true);
+                    return;
+                }
+                openCrmWhatsApp(activeLead.whatsapp || '', msgInput ? msgInput.value.trim() : '');
+            });
+        }
     })();
     </script>
 
